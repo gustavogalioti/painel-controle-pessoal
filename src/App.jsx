@@ -5533,6 +5533,20 @@ function AgendaPage() {
   const [googleConnected, setGoogleConnected] = useState(null); // null=loading
   const [googleEvents, setGoogleEvents] = useState([]);
   const [googleSyncing, setGoogleSyncing] = useState(false);
+  const [googleError, setGoogleError] = useState("");
+  const backfillRan = useRef(false);
+  const [googleLoaded, setGoogleLoaded] = useState(false);
+
+  // Cria/atualiza no Google e devolve o id; lança erro se a API recusar.
+  const pushGoogle = async (formData, gid) => {
+    const body = toGoogleEvent(formData);
+    const r = await fetch(gid ? `/api/google-calendar?id=${encodeURIComponent(gid)}` : `/api/google-calendar`, {
+      method: gid ? "PUT" : "POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body),
+    });
+    const d = await r.json().catch(()=>({}));
+    if (!r.ok || !d.id) throw new Error(d?.error || `HTTP ${r.status}`);
+    return d.id;
+  };
 
   const [outlookStatus, setOutlookStatus] = useState({ personal:null, corporate:null });
   const [outlookEvents, setOutlookEvents] = useState({ personal:[], corporate:[] });
@@ -5549,6 +5563,7 @@ function AgendaPage() {
       const items = await r.json();
       const parsed = Array.isArray(items) ? items.map(fromGoogleEvent) : [];
       setGoogleEvents(parsed);
+      setGoogleLoaded(true);
 
       // If a local event was linked to a Google event that no longer exists
       // (deleted directly in Google Calendar, on any device), drop the local copy too.
@@ -5602,6 +5617,30 @@ function AgendaPage() {
       } catch { setOutlookStatus(prev=>({...prev,[account]: false})); }
     });
   },[]);
+
+  // Envia ao Google todo compromisso local que ainda não tem googleId
+  // (criado com falha, offline, ou pelo Jarbas/Pedro que gravam só no painel).
+  useEffect(()=>{
+    if (googleConnected !== true || !googleLoaded || backfillRan.current) return;
+    if (!events.some(e=>!e.googleId&&!e.outlookId)) return;
+    backfillRan.current = true;
+    (async () => {
+      const key = e => `${e.date}|${(e.time||"").slice(0,5)}|${(e.title||"").trim().toLowerCase()}`;
+      const remote = new Map(googleEvents.map(g=>[key(g),g.googleId]));
+      const pending = events.filter(e=>!e.googleId && !e.outlookId && e.date && e.title);
+      if (!pending.length) return;
+      const links = {}; let failed = 0;
+      for (const e of pending) {
+        try { links[e.id] = remote.get(key(e)) || await pushGoogle(e, null); }
+        catch { failed++; }
+      }
+      if (Object.keys(links).length) {
+        setEvents(prev => prev.map(e => links[e.id] ? {...e, googleId: links[e.id]} : e));
+        fetchGoogleEvents();
+      }
+      if (failed) setGoogleError(failed+" compromisso(s) não puderam ser enviados ao Google Agenda.");
+    })();
+  },[googleConnected, googleLoaded, googleEvents, events]);
 
   const connectGoogle = () => { window.location.href = "/api/google-auth"; };
   const disconnectGoogle = async () => {
@@ -5663,23 +5702,17 @@ function AgendaPage() {
         } catch {}
       }
       setOutlookSyncing(false);
+    } else if (googleConnected === false) {
+      setGoogleError("Google Agenda desconectado: este compromisso ficou só no painel. Reconecte o Google para enviá-lo.");
     } else if (googleConnected) {
       setGoogleSyncing(true);
       try {
-        const gBody = toGoogleEvent(form);
-        if (googleId) {
-          await fetch(`/api/google-calendar?id=${encodeURIComponent(googleId)}`, {
-            method:"PUT", headers:{"Content-Type":"application/json"}, body: JSON.stringify(gBody),
-          });
-        } else {
-          const r = await fetch(`/api/google-calendar`, {
-            method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(gBody),
-          });
-          const d = await r.json();
-          googleId = d.id || null;
-        }
+        googleId = await pushGoogle(form, googleId);
+        setGoogleError("");
         fetchGoogleEvents();
-      } catch {}
+      } catch (err) {
+        setGoogleError("Não consegui enviar \""+form.title+"\" ao Google Agenda ("+err.message+"). Ele ficou salvo só no painel e será reenviado automaticamente.");
+      }
       setGoogleSyncing(false);
     }
 
@@ -5730,6 +5763,13 @@ function AgendaPage() {
 
   return (
     <div>
+      {(googleError || googleConnected===false) && (
+        <div style={{background:"var(--bg-card)",border:"1px solid var(--red)",borderRadius:10,padding:"10px 14px",marginBottom:14,fontSize:12,color:"var(--text-2)",display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+          <span>{googleError || "Google Agenda desconectado — compromissos novos não vão para o Google até reconectar."}</span>
+          {googleConnected===false && <button onClick={connectGoogle} style={{background:"var(--accent)",border:"none",borderRadius:14,padding:"5px 12px",color:"#fff",fontSize:12,fontWeight:700,cursor:"pointer"}}>Reconectar Google</button>}
+          {googleError && <button onClick={()=>setGoogleError("")} style={{background:"none",border:"none",color:"var(--text-3)",textDecoration:"underline",cursor:"pointer",fontSize:12}}>Fechar</button>}
+        </div>
+      )}
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:10}}>
         <div style={{display:"flex",flexWrap:"wrap",gap:14,alignItems:"center"}}>
           {googleConnected===true && (
