@@ -1,6 +1,7 @@
 export const config = { runtime: "edge" };
 import { neon } from "@neondatabase/serverless";
 import { requireSession } from "./_auth-lib.js";
+import { kvCasWrite, kvBlindWrite } from "./_kv-cas.js";
 
 // Sem Access-Control-Allow-Origin: só o próprio painel (mesma origem) chama
 // este endpoint — não precisa de CORS liberado pra outros sites.
@@ -45,6 +46,12 @@ export default async function handler(req) {
       if (req.method === "GET") {
         const key = searchParams.get("key");
         if (key) {
+          // meta=1 → { value, updated_at }: o painel guarda a versão lida para gravar com
+          // verificação (ver POST). Sem meta, formato antigo (só a string do valor).
+          if (searchParams.get("meta") === "1") {
+            const rows = await sql`SELECT value, updated_at FROM sync_kv WHERE key=${key}`;
+            return new Response(JSON.stringify({ value: rows[0] ? rows[0].value : null, updated_at: rows[0] ? (rows[0].updated_at ?? null) : null }), { headers: CORS });
+          }
           const rows = await sql`SELECT value FROM sync_kv WHERE key=${key}`;
           return new Response(JSON.stringify(rows[0] ? rows[0].value : null), { headers: CORS });
         }
@@ -54,11 +61,28 @@ export default async function handler(req) {
       }
       // POST /api/db?table=sync_kv  body: {key, value}
       if (req.method === "POST") {
-        const { key, value } = await req.json();
-        const ts = new Date().toISOString();
-        await sql`INSERT INTO sync_kv (key, value, updated_at) VALUES (${key}, ${value}, ${ts})
-                  ON CONFLICT (key) DO UPDATE SET value=${value}, updated_at=${ts}`;
-        return new Response(JSON.stringify({ ok: true }), { headers: CORS });
+        // baseUpdatedAt (opcional): versão que o cliente leu. Presente → grava só se a linha
+        // continuar nessa versão (null = "ainda não existia"); se outra escrita passou na
+        // frente, responde 409 com o valor atual para o cliente mesclar e tentar de novo.
+        // Ausente → comportamento antigo (grava por cima).
+        const body = await req.json();
+        const { key, value } = body;
+        if (Object.prototype.hasOwnProperty.call(body, "baseUpdatedAt")) {
+          const base = body.baseUpdatedAt;
+          if (base !== null && typeof base !== "string") {
+            return new Response(JSON.stringify({ error: "invalid_base" }), { status: 400, headers: CORS });
+          }
+          const w = await kvCasWrite(sql, key, value, base);
+          if (w.ok) return new Response(JSON.stringify({ ok: true, updated_at: w.updatedAt }), { headers: CORS });
+          const cur = await sql`SELECT value, updated_at FROM sync_kv WHERE key=${key}`;
+          return new Response(JSON.stringify({
+            ok: false, conflict: true,
+            value: cur[0] ? cur[0].value : null,
+            updated_at: cur[0] ? (cur[0].updated_at ?? null) : null,
+          }), { status: 409, headers: CORS });
+        }
+        const ts = await kvBlindWrite(sql, key, value);
+        return new Response(JSON.stringify({ ok: true, updated_at: ts }), { headers: CORS });
       }
       // DELETE /api/db?table=sync_kv&key=whiteboard_wb_123
       if (req.method === "DELETE") {
