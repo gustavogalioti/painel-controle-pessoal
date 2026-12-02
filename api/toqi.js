@@ -79,7 +79,7 @@ export function makeToqiHandler(deps) {
       claimed = true;
     }
 
-    const ctx = { sql, tokenId: auth.id, gcal: deps.getGcal(sql) };
+    const ctx = { sql, tokenId: auth.id, idemKey: claimed ? idemKey : undefined, gcal: deps.getGcal(sql) };
     let out;
     try {
       out = await def.fn(ctx, input);
@@ -90,7 +90,16 @@ export function makeToqiHandler(deps) {
     const status = out.status ?? 200;
     const payload = out.body ?? out;
     const text = JSON.stringify({ ok: true, ...payload, request_id: requestId });
-    if (claimed) await idemFinish(sql, auth.id, idemKey, status, text);
+    if (claimed) {
+      // A ação JÁ aconteceu: falhar aqui não pode virar erro para quem chamou (ele repetiria e a ação seria feita de novo).
+      // Tenta guardar a resposta; se não conseguir, devolve o sucesso mesmo assim — e, se a chamada for repetida,
+      // as marcas gravadas nos itens (ik) e as operações idempotentes impedem duplicação.
+      let saved = false;
+      for (let i = 0; i < 3 && !saved; i++) {
+        try { await idemFinish(sql, auth.id, idemKey, status, text); saved = true; } catch { await new Promise((r) => setTimeout(r, 40 * (i + 1))); }
+      }
+      if (!saved) out.detail = { ...(out.detail || {}), idem_record_failed: true };
+    }
     await audit(sql, { ...base, entity: out.entity, entityId: out.entityId, result: "ok", detail: out.detail });
     return new Response(text, { status, headers: { ...HEADERS, "X-Request-Id": requestId } });
   } catch (e) {

@@ -4,13 +4,22 @@
 // O token aparece UMA vez, na tela, e só o hash fica no banco. Nunca cole o token no chat
 // nem no GitHub: copie direto para o cofre de segredos da Toqi.
 //
-//   node scripts/toqi-token.mjs create --name Toqi [--scopes a,b,c] [--days 365]
+//   node scripts/toqi-token.mjs create --name Toqi [--preset read|write|full] [--scopes a,b,c] [--days 90]
+//     read  = só leitura (diário, tarefas, agenda) — bom para tarefas agendadas de acompanhamento
+//     write = tudo que escreve (diário só acrescenta, tarefas, agenda)
+//     full  = leitura + escrita (padrão)
+//   Recomendado: um token read para o monitoramento automático e um write para quando você pedir uma ação.
+//   Validade padrão: 90 dias (--days 0 = sem validade). Para trocar: crie o novo, atualize a Toqi, revogue o antigo.
 //   node scripts/toqi-token.mjs list
 //   node scripts/toqi-token.mjs revoke <id>
 import { neon } from "@neondatabase/serverless";
 import { SCOPES, ensureToqiTables, createToken, revokeToken, listTokens } from "../api/_toqi-lib.js";
 
-const DEFAULT_SCOPES = SCOPES; // leitura de tudo + escritas descritas em docs/TOQI-INTEGRACAO.md
+const PRESETS = {
+  read: ["diary:read", "tasks:read", "agenda:read"],
+  write: ["diary:append", "tasks:write", "agenda:write"],
+  full: SCOPES,
+};
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (n) => { const i = rest.indexOf("--" + n); return i >= 0 ? rest[i + 1] : undefined; };
 
@@ -20,8 +29,10 @@ await ensureToqiTables(sql);
 
 if (cmd === "create") {
   const name = flag("name");
-  const scopes = flag("scopes") ? flag("scopes").split(",").map((s) => s.trim()) : DEFAULT_SCOPES;
-  const days = Number(flag("days") || 0);
+  const preset = flag("preset") || "full";
+  if (!flag("scopes") && !PRESETS[preset]) { console.error("--preset deve ser read, write ou full"); process.exit(1); }
+  const scopes = flag("scopes") ? flag("scopes").split(",").map((s) => s.trim()) : PRESETS[preset];
+  const days = flag("days") !== undefined ? Number(flag("days")) : 90;
   if (!name) { console.error("Use --name <nome>"); process.exit(1); }
   const expiresAt = days > 0 ? new Date(Date.now() + days * 86400000).toISOString() : null;
   const { id, token } = await createToken(sql, { name, scopes, expiresAt });

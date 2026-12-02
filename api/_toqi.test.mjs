@@ -4,85 +4,7 @@ import assert from "node:assert/strict";
 import { makeToqiHandler } from "./toqi.js";
 import { createToken, revokeToken, _resetTablesFlagForTests, kvMutate } from "./_toqi-lib.js";
 import { kvCasWrite } from "./_kv-cas.js";
-
-// ───────────── banco falso (só os comandos SQL que o código usa) ─────────────
-function makeDb() {
-  const db = { kv: new Map(), tokens: [], audit: [], idem: new Map(), cursors: new Map(), hooks: {} };
-  const sql = async (strings, ...v) => {
-    const q = strings.join("?").replace(/\s+/g, " ").trim();
-    const has = (s) => q.includes(s);
-    if (has("CREATE TABLE") || has("CREATE INDEX")) return [];
-    if (db.hooks.beforeQuery) await db.hooks.beforeQuery(q, v);
-
-    // sync_kv
-    if (q.startsWith("SELECT value, updated_at FROM sync_kv")) { const r = db.kv.get(v[0]); return r ? [{ value: r.value, updated_at: r.updated_at }] : []; }
-    if (q.startsWith("SELECT value FROM sync_kv")) { const r = db.kv.get(v[0]); return r ? [{ value: r.value }] : []; }
-    if (q.startsWith("INSERT INTO sync_kv") && has("DO NOTHING")) {
-      if (db.kv.has(v[0])) return [];
-      db.kv.set(v[0], { value: v[1], updated_at: v[2] }); return [{ key: v[0] }];
-    }
-    if (q.startsWith("INSERT INTO sync_kv") && has("DO UPDATE")) { db.kv.set(v[0], { value: v[1], updated_at: v[2] }); return []; }
-    if (q.startsWith("UPDATE sync_kv") && has("updated_at IS NULL")) {
-      const r = db.kv.get(v[2]); if (!r || r.updated_at != null) return [];
-      db.kv.set(v[2], { value: v[0], updated_at: v[1] }); return [{ key: v[2] }];
-    }
-    if (q.startsWith("UPDATE sync_kv")) {
-      const r = db.kv.get(v[2]); if (!r || r.updated_at !== v[3]) return [];
-      db.kv.set(v[2], { value: v[0], updated_at: v[1] }); return [{ key: v[2] }];
-    }
-    // tokens
-    if (q.startsWith("INSERT INTO integration_tokens")) { db.tokens.push({ id: v[0], name: v[1], token_hash: v[2], scopes: v[3], created_at: v[4], expires_at: v[5], revoked_at: null, last_used_at: null }); return []; }
-    if (q.startsWith("SELECT id, name, scopes, expires_at, revoked_at")) return db.tokens.filter((t) => t.token_hash === v[0]);
-    if (q.startsWith("UPDATE integration_tokens SET last_used_at")) { const t = db.tokens.find((x) => x.id === v[1]); if (t) t.last_used_at = v[0]; return []; }
-    if (q.startsWith("UPDATE integration_tokens SET revoked_at")) { const t = db.tokens.find((x) => x.id === v[1] && !x.revoked_at); if (!t) return []; t.revoked_at = v[0]; return [{ id: t.id }]; }
-    // audit
-    if (q.startsWith("INSERT INTO integration_audit")) { db.audit.push({ ts: v[0], token_id: v[1], request_id: v[2], kind: v[3], action: v[4], entity: v[5], entity_id: v[6], result: v[7], detail: v[8] }); return []; }
-    if (q.startsWith("SELECT COUNT(*) AS n FROM integration_audit")) return [{ n: db.audit.filter((a) => a.token_id === v[0] && a.kind === v[1] && a.ts > v[2]).length }];
-    if (q.startsWith("DELETE FROM integration_audit") || (q.startsWith("DELETE FROM integration_idem") && has("created_at <"))) return [];
-    // idempotência
-    if (q.startsWith("INSERT INTO integration_idem")) {
-      const k = v[0] + "|" + v[1]; if (db.idem.has(k)) return [];
-      db.idem.set(k, { action: v[2], status: 0, response: null, created_at: v[3] }); return [{ idem_key: v[1] }];
-    }
-    if (q.startsWith("SELECT action, status, response, created_at FROM integration_idem")) { const r = db.idem.get(v[0] + "|" + v[1]); return r ? [r] : []; }
-    if (q.startsWith("UPDATE integration_idem SET status")) { const r = db.idem.get(v[2] + "|" + v[3]); if (r) { r.status = v[0]; r.response = v[1]; } return []; }
-    if (q.startsWith("DELETE FROM integration_idem")) { const k = v[0] + "|" + v[1]; const r = db.idem.get(k); if (r && r.status === 0) db.idem.delete(k); return []; }
-    // cursores
-    if (q.startsWith("SELECT committed, committed_cursor FROM integration_cursors")) { const r = db.cursors.get(v[0] + "|" + v[1]); return r ? [r] : []; }
-    if (q.startsWith("INSERT INTO integration_cursors")) {
-      const k = v[0] + "|" + v[1]; const r = db.cursors.get(k) || { committed: v[2], committed_cursor: v[3] };
-      db.cursors.set(k, { ...r, pending: v[4], pending_cursor: v[5] }); return [];
-    }
-    if (q.startsWith("SELECT pending, pending_cursor, committed_cursor FROM integration_cursors")) { const r = db.cursors.get(v[0] + "|" + v[1]); return r ? [r] : []; }
-    if (q.startsWith("UPDATE integration_cursors SET committed=pending")) {
-      const r = db.cursors.get(v[1] + "|" + v[2]); if (r && r.pending_cursor === v[3]) { r.committed = r.pending; r.committed_cursor = r.pending_cursor; r.pending = null; r.pending_cursor = null; } return [];
-    }
-    throw new Error("SQL não previsto no teste: " + q.slice(0, 90));
-  };
-  db.sql = sql;
-  let tick = Date.now();
-  db.setList = (key, list) => db.kv.set(key, { value: JSON.stringify(list), updated_at: new Date(++tick + 1e6).toISOString() }); // sempre crescente (o painel real também usa nextTimestamp)
-  db.getList = (key) => (db.kv.has(key) ? JSON.parse(db.kv.get(key).value) : null);
-  return db;
-}
-
-// ───────────── Google falso ─────────────
-function makeGoogle() {
-  const g = { events: new Map(), calls: [], connected: true, failNext: null, seq: 1 };
-  g.fn = async (method, path = "", { body, params } = {}) => {
-    if (!g.connected) return null;
-    g.calls.push({ method, path, body, params });
-    if (g.failNext) { const status = g.failNext; g.failNext = null; return { status, data: {} }; }
-    const id = decodeURIComponent(path.replace(/^\//, ""));
-    if (method === "GET" && !id) return { status: 200, data: { items: [...g.events.values()] } };
-    if (method === "GET") { const e = g.events.get(id); return e ? { status: 200, data: e } : { status: 404, data: {} }; }
-    if (method === "POST") { const e = { id: "gid" + g.seq++, ...body }; g.events.set(e.id, e); return { status: 200, data: e }; }
-    if (method === "PATCH") { const e = g.events.get(id); if (!e) return { status: 404, data: {} }; Object.assign(e, body); return { status: 200, data: e }; }
-    if (method === "DELETE") { if (!g.events.has(id)) return { status: 410, data: {} }; g.events.delete(id); return { status: 204, data: null }; }
-    return { status: 400, data: {} };
-  };
-  return g;
-}
+import { makeDb, makeGoogle } from "./_fake-env.mjs";
 
 const db = makeDb();
 const google = makeGoogle();
@@ -330,7 +252,8 @@ console.log("escritas próximas no tempo / versão / coleção corrompida: OK");
   assert.equal(google.events.has("rec_20261215"), false);
   assert.equal(google.events.has("rec"), true, "a série continua");
   const all = await post(full, "agenda_cancel", { id: "g_rec_20261215", confirm: true, recurrence_scope: "series" }, "idem-ag-0012");
-  assert.equal(all.status, 404, "instância já cancelada: não existe mais");
+  assert.equal(all.json.already_gone, true, "instância já cancelada: cancelar de novo (confirmado) é sucesso inofensivo");
+  assert.equal((await post(full, "agenda_cancel", { id: "g_rec_20261215" }, "idem-ag-0014")).status, 404, "sem confirm, inexistente continua 404");
 
   // Google desconectado: criar salva local e avisa
   google.connected = false;
@@ -392,5 +315,167 @@ console.log("auditoria sem conteúdo sensível: OK");
   assert.equal(last.status, 429, "31ª escrita no minuto é limitada");
 }
 console.log("limite de taxa por token: OK");
+
+
+// ───────────── 9. falhas parciais ─────────────
+const fresh = async (name = "t") => (await createToken(db.sql, { name, scopes: ALL })).token;
+{
+  // 9a. a ação executa, mas gravar o registro de idempotência falha → NÃO vira erro; repetir não duplica
+  full = await fresh();
+  db.setList("diary_v1", []);
+  db.hooks.beforeQuery = async (q) => { if (q.startsWith("UPDATE integration_idem SET status")) throw new Error("banco indisponível"); };
+  const r1 = await post(full, "diary_append", { text: "uma vez só" }, "idem-parc-0001");
+  db.hooks.beforeQuery = null;
+  assert.equal(r1.status, 201, "a ação aconteceu: responde sucesso mesmo sem conseguir registrar a idempotência");
+  assert.equal(db.getList("diary_v1").length, 1);
+  assert.equal((await post(full, "diary_append", { text: "uma vez só" }, "idem-parc-0001")).status, 409, "enquanto a primeira ainda pode estar rodando: request_in_progress");
+  const claim = [...db.idem.entries()].find(([k]) => k.endsWith("|idem-parc-0001"))[1];
+  claim.created_at = new Date(Date.now() - 60000).toISOString(); // a reserva ficou velha (a primeira morreu/perdeu a resposta)
+  const r2 = await post(full, "diary_append", { text: "uma vez só" }, "idem-parc-0001");
+  assert.equal(r2.json.deduplicated, true, "repetição reconhece a marca gravada no item");
+  assert.equal(db.getList("diary_v1").length, 1, "nenhuma duplicata");
+  assert.equal(r2.json.item.id, r1.json.item.id);
+
+  // 9b. tarefa e avanço: mesma coisa
+  db.setList("tasks_v1", []);
+  const t1 = await post(full, "task_create", { text: "tarefa única" }, "idem-parc-0002");
+  for (const [k, v] of db.idem) if (k.endsWith("|idem-parc-0002")) { v.status = 0; v.response = null; v.created_at = new Date(Date.now() - 60000).toISOString(); }
+  const t2 = await post(full, "task_create", { text: "tarefa única" }, "idem-parc-0002");
+  assert.equal(db.getList("tasks_v1").length, 1);
+  assert.equal(t2.json.item.id, t1.json.item.id);
+  await post(full, "task_progress", { id: t1.json.item.id, text: "avanço" }, "idem-parc-0003");
+  for (const [k, v] of db.idem) if (k.endsWith("|idem-parc-0003")) { v.status = 0; v.response = null; v.created_at = new Date(Date.now() - 60000).toISOString(); }
+  const p2 = await post(full, "task_progress", { id: t1.json.item.id, text: "avanço" }, "idem-parc-0003");
+  assert.equal(p2.status, 200);
+  assert.equal(db.getList("tasks_v1")[0].updates.length, 1, "avanço não duplica");
+}
+console.log("falha ao registrar idempotência (sem duplicar): OK");
+
+{
+  // 9c. agenda_create: criou no Google, falhou ao gravar local → repetir não cria 2º evento no Google
+  full = await fresh();
+  db.setList("events_v1", []);
+  google.events.clear();
+  let fail = 1;
+  db.hooks.beforeQuery = async (q, v) => { if (q.startsWith("UPDATE sync_kv") && v[2] === "events_v1" && fail-- > 0) throw new Error("banco caiu"); if (q.startsWith("INSERT INTO sync_kv") && v[0] === "events_v1" && fail-- > 0) throw new Error("banco caiu"); };
+  const a = await post(full, "agenda_create", { title: "Consulta", date: "2026-12-18", time: "10:00" }, "idem-pf-0001");
+  db.hooks.beforeQuery = null;
+  assert.equal(a.status, 500);
+  assert.equal(google.events.size, 1, "o evento chegou a ser criado no Google");
+  assert.equal(db.getList("events_v1").length, 0, "mas o local não foi gravado");
+  const b = await post(full, "agenda_create", { title: "Consulta", date: "2026-12-18", time: "10:00" }, "idem-pf-0001");
+  assert.equal(b.status, 201);
+  assert.equal(google.events.size, 1, "repetição reaproveita o evento do Google (id determinístico)");
+  assert.equal(db.getList("events_v1").length, 1);
+  assert.equal(db.getList("events_v1")[0].googleId, [...google.events.keys()][0]);
+  assert.equal(b.json.google, "synced");
+}
+console.log("agenda_create: falha parcial Google→local: OK");
+
+{
+  // 9d. agenda_update: Google alterado, espelho local falha → 503 claro; repetir conclui sem alterar/avisar o Google de novo
+  full = await fresh();
+  db.setList("events_v1", []);
+  google.events.clear(); google.calls.length = 0;
+  const c = await post(full, "agenda_create", { title: "Reunião", date: "2026-12-19", time: "09:00" }, "idem-pf-0002");
+  const id = c.json.item.id, gid = db.getList("events_v1")[0].googleId;
+  google.events.get(gid).attendees = [{ email: "a@x" }, { email: "me@x", self: true }];
+  let fail = 1;
+  db.hooks.beforeQuery = async (q, v) => { if (q.startsWith("UPDATE sync_kv") && v[2] === "events_v1" && fail-- > 0) throw new Error("banco caiu"); };
+  const u1 = await post(full, "agenda_update", { id, confirm: true, fields: { time: "11:00" } }, "idem-pf-0003");
+  db.hooks.beforeQuery = null;
+  assert.equal(u1.status, 503);
+  assert.equal(u1.json.error, "local_mirror_failed");
+  assert.equal(u1.json.google, "updated");
+  assert.equal(google.events.get(gid).start.dateTime, "2026-12-19T11:00:00");
+  assert.equal(db.getList("events_v1")[0].time, "09:00", "local ainda desatualizado");
+  // enquanto isso, agenda_list sinaliza a divergência
+  const lst = await get(full, "agenda_list", { from: "2026-12-19", to: "2026-12-19" });
+  assert.equal(lst.json.items[0].out_of_sync, true, "divergência Google × local é sinalizada");
+  const patches = google.calls.filter((x) => x.method === "PATCH").length;
+  const u2 = await post(full, "agenda_update", { id, confirm: true, fields: { time: "11:00" } }, "idem-pf-0003");
+  assert.equal(u2.status, 200);
+  assert.equal(google.calls.filter((x) => x.method === "PATCH").length, patches, "Google não é alterado (nem convidados reavisados) na repetição");
+  assert.equal(u2.json.guests_notified, 0);
+  assert.equal(db.getList("events_v1")[0].time, "11:00", "espelho local reconciliado");
+}
+console.log("agenda_update: falha parcial e reconciliação: OK");
+
+{
+  // 9e. agenda_cancel: Google removeu, local falhou → repetir conclui; cancelar o que já não existe (confirmado) é inofensivo
+  full = await fresh();
+  db.setList("events_v1", []); db.setList("events_v1_trash_v1", []);
+  google.events.clear();
+  const c = await post(full, "agenda_create", { title: "Cancelável", date: "2026-12-21", time: "08:00" }, "idem-pf-0004");
+  const id = c.json.item.id, gid = db.getList("events_v1")[0].googleId;
+  let fail = 1;
+  db.hooks.beforeQuery = async (q, v) => { if (q.startsWith("UPDATE sync_kv") && v[2] === "events_v1" && fail-- > 0) throw new Error("banco caiu"); };
+  const x1 = await post(full, "agenda_cancel", { id, confirm: true }, "idem-pf-0005");
+  db.hooks.beforeQuery = null;
+  assert.equal(x1.json.error, "local_mirror_failed");
+  assert.equal(google.events.has(gid), false);
+  assert.equal(db.getList("events_v1").length, 1, "local ainda tem o espelho");
+  const x2 = await post(full, "agenda_cancel", { id, confirm: true }, "idem-pf-0005");
+  assert.equal(x2.status, 200);
+  assert.equal(x2.json.google, "already_gone");
+  assert.equal(db.getList("events_v1").length, 0);
+  assert.equal(db.getList("events_v1_trash_v1").length, 1);
+  assert.equal(db.getList("events_v1_trash_v1")[0].title, "Cancelável");
+  const x3 = await post(full, "agenda_cancel", { id, confirm: true }, "idem-pf-0006");
+  assert.equal(x3.json.already_gone, true);
+  assert.equal(db.getList("events_v1_trash_v1").length, 1, "lixeira sem duplicata");
+}
+console.log("agenda_cancel: falha parcial e repetição: OK");
+
+// ───────────── 10. paginação do Google ─────────────
+{
+  full = await fresh();
+  db.setList("events_v1", []);
+  google.events.clear(); google.calls.length = 0; google.pages.length = 0;
+  const day = (i) => `2026-12-${String(10 + (i % 15)).padStart(2, "0")}`;
+  for (let i = 0; i < 600; i++) google.events.set("e" + i, { id: "e" + i, summary: "Evento " + i, start: { dateTime: `${day(i)}T10:00:00-03:00` }, end: { dateTime: `${day(i)}T11:00:00-03:00` } });
+
+  const all = await get(full, "agenda_list", { from: "2026-12-10", to: "2026-12-24" });
+  assert.equal(all.json.total, 600, "os 600 eventos aparecem (antes só os 250 primeiros)");
+  assert.deepEqual(google.pages, [0, 250, 500], "3 páginas lidas");
+  assert.ok(!all.json.google_error);
+
+  // página do meio falha → nunca devolve lista parcial como se fosse completa
+  google.failPage = 2; google.pages.length = 0;
+  const part = await get(full, "agenda_list", { from: "2026-12-10", to: "2026-12-24" });
+  assert.equal(part.json.google_error, true);
+  assert.equal(part.json.total, 0, "nada de resultado parcial");
+  google.failPage = 0;
+}
+console.log("agenda_list lê todas as páginas e nunca devolve parcial: OK");
+
+{
+  // novidades da agenda: lista incompleta do Google NÃO vira "compromissos apagados"
+  full = await fresh();
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+  db.setList("events_v1", []); google.events.clear();
+  for (let i = 0; i < 300; i++) google.events.set("n" + i, { id: "n" + i, summary: "N" + i, start: { dateTime: `${today}T10:00:00-03:00` }, end: { dateTime: `${today}T11:00:00-03:00` } });
+  const first = await get(full, "changes", { source: "agenda" });
+  assert.equal(first.json.initial, true);
+  assert.equal(first.json.total, 300, "mais de 250 eventos entram no retrato");
+  await post(full, "changes_ack", { source: "agenda", cursor: first.json.cursor });
+
+  google.failPage = 2;
+  const bad = await get(full, "changes", { source: "agenda" });
+  assert.equal(bad.status, 502, "leitura incompleta é recusada");
+  assert.equal(bad.json.error, "google_incomplete");
+  google.failPage = 0;
+
+  google.events.delete("n7"); google.events.get("n8").summary = "N8 renomeado";
+  google.events.set("novo", { id: "novo", summary: "Novo", start: { dateTime: `${today}T12:00:00-03:00` }, end: { dateTime: `${today}T13:00:00-03:00` } });
+  const ch = await get(full, "changes", { source: "agenda" });
+  assert.deepEqual(ch.json.created.map((x) => x.title), ["Novo"]);
+  assert.deepEqual(ch.json.updated.map((x) => x.title), ["N8 renomeado"]);
+  assert.deepEqual(ch.json.deleted, [{ id: "g_n7" }]);
+  google.connected = false;
+  assert.equal((await get(full, "changes", { source: "agenda" })).status, 409, "Google desconectado: não inventa exclusões");
+  google.connected = true;
+}
+console.log("novidades da agenda com paginação: OK");
 
 console.log("_toqi.test.mjs: todos os testes passaram");

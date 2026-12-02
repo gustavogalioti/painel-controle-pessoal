@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import DailyCenter from "./DailyCenter.jsx";
 import { PEDRO_ATIVO } from "./pedro-standby.js";
 import { temMencaoJarbas, montarRecadoDeMencao } from "./jarbas-mention-lib.js";
-import { mergeLists } from "./kv-merge-lib.js";
+import { mergeValues } from "./kv-merge-lib.js";
 
 // ─── ICONS ───────────────────────────────────────────────────────────────────
 const Icon = ({ path, size = 18, color = "currentColor" }) => (
@@ -271,6 +271,7 @@ function useKV(key, def) {
   const versionRef = useRef(undefined);
   const baseRef = useRef(null);
   const queueRef = useRef(Promise.resolve()); // uma gravação por vez, sempre do estado local mais recente
+  const inflightRef = useRef(0); // gravações em andamento/na fila: enquanto houver, pull não sobrescreve o local
 
   const adoptLocal = (value) => {
     dataRef.current = value;
@@ -279,27 +280,45 @@ function useKV(key, def) {
   };
 
   // Grava o estado local atual; em conflito, mescla com a nuvem e tenta de novo (até 5 vezes).
+  // Nunca grava "no escuro": se a versão da nuvem ainda é desconhecida, lê primeiro e mescla.
   const writeNow = async () => {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const local = dataRef.current;
-      const res = await KV.setCas(key, local, versionRef.current);
-      if (res.ok) {
-        versionRef.current = res.updatedAt ?? undefined;
-        baseRef.current = local;
-        dirtyRef.current = false; setSyncError(false);
-        return true;
+    inflightRef.current++;
+    try {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        if (versionRef.current === undefined) {
+          let meta;
+          try { meta = await KV.getMeta(key); } catch { break; } // sem versão não grava; fica pendente e tenta de novo
+          versionRef.current = meta.updatedAt;
+          baseRef.current = undefined; // não sei o que EU mudei → nada da nuvem some
+          if (meta.value !== null) {
+            const merged = mergeValues(undefined, dataRef.current, meta.value);
+            if (JSON.stringify(merged) !== JSON.stringify(dataRef.current)) adoptLocal(merged);
+            baseRef.current = meta.value;
+          }
+        }
+        const local = dataRef.current;
+        const res = await KV.setCas(key, local, versionRef.current);
+        if (res.ok) {
+          versionRef.current = res.updatedAt ?? undefined;
+          baseRef.current = local;
+          dirtyRef.current = false; setSyncError(false);
+          return true;
+        }
+        if (!res.conflict) break;
+        const merged = mergeValues(baseRef.current, local, res.cloud);
+        versionRef.current = res.updatedAt;
+        baseRef.current = res.cloud;
+        if (JSON.stringify(merged) !== JSON.stringify(local)) adoptLocal(merged);
       }
-      if (!res.conflict) break;
-      const merged = mergeLists(baseRef.current, local, res.cloud);
-      versionRef.current = res.updatedAt;
-      baseRef.current = res.cloud;
-      if (JSON.stringify(merged) !== JSON.stringify(local)) adoptLocal(merged);
+      dirtyRef.current = true; setSyncError(true);
+      return false;
+    } finally {
+      inflightRef.current--;
     }
-    dirtyRef.current = true; setSyncError(true);
-    return false;
   };
   const enqueueWrite = () => {
-    const p = queueRef.current.then(writeNow, writeNow);
+    inflightRef.current++; // conta já na fila (decrementa quando a gravação termina)
+    const p = queueRef.current.then(writeNow, writeNow).finally(() => { inflightRef.current--; });
     queueRef.current = p.catch(() => {});
     return p;
   };
@@ -311,7 +330,7 @@ function useKV(key, def) {
     }
     return KV.getMeta(key).then(({ value: cloud, updatedAt }) => {
       setSyncError(false);
-      if (!savingRef.current) {
+      if (!savingRef.current && inflightRef.current === 0) {
         versionRef.current = updatedAt;
         baseRef.current = cloud;
         if (cloud !== null) {

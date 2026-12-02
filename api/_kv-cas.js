@@ -42,3 +42,55 @@ export async function kvBlindWrite(sql, key, value) {
             ON CONFLICT (key) DO UPDATE SET value=${value}, updated_at=${ts}`;
   return ts;
 }
+
+// ─────────────────────────────────────────────────────────────────────────
+// Escritores "ler → alterar → gravar" (Jarbas, ChatGPT) sem reescrever cada comando:
+// a leitura registra a versão (updated_at) e o conteúdo lido; a gravação só vale se a linha
+// ainda estiver nessa versão. Se outro escritor passou na frente (painel, Toqi, outra chamada),
+// relê e MESCLA (três vias, src/kv-merge-lib.js) em vez de sobrescrever. Gravação sem leitura
+// prévia na mesma requisição segue "no escuro", como antes.
+// ─────────────────────────────────────────────────────────────────────────
+import { mergeValues } from "../src/kv-merge-lib.js";
+
+const tracked = new WeakMap(); // sql → Map(key → { raw, updatedAt })
+
+function trackerFor(sql) {
+  let m = tracked.get(sql);
+  if (!m) { m = new Map(); tracked.set(sql, m); }
+  return m;
+}
+
+// Devolve o valor já interpretado (null se a chave não existe ou está ilegível).
+export async function kvReadTracked(sql, key) {
+  const rows = await sql`SELECT value, updated_at FROM sync_kv WHERE key=${key}`;
+  const t = trackerFor(sql);
+  // Vale a PRIMEIRA leitura desde a última gravação: reler no meio do caminho devolve dados mais novos,
+  // mas a lista que o código está editando partiu da primeira — gravar contra a versão da segunda leitura
+  // sobrescreveria o que outro escritor gravou entre as duas.
+  if (!t.has(key)) t.set(key, rows[0] ? { raw: rows[0].value, updatedAt: rows[0].updated_at ?? null } : { raw: null, updatedAt: null });
+  if (!rows[0]) return null;
+  try { return JSON.parse(rows[0].value); } catch { return null; }
+}
+
+export async function kvWriteTracked(sql, key, value, maxTries = 5) {
+  const t = trackerFor(sql);
+  const snap = t.get(key);
+  if (!snap) { await kvBlindWrite(sql, key, JSON.stringify(value)); return value; }
+  let base;
+  try { base = snap.raw === null ? undefined : JSON.parse(snap.raw); } catch { base = undefined; }
+  let version = snap.updatedAt;
+  let mine = value;
+  for (let i = 0; i < maxTries; i++) {
+    const str = JSON.stringify(mine);
+    const w = await kvCasWrite(sql, key, str, version);
+    if (w.ok) { t.set(key, { raw: str, updatedAt: w.updatedAt }); return mine; }
+    const rows = await sql`SELECT value, updated_at FROM sync_kv WHERE key=${key}`;
+    if (!rows[0]) { base = undefined; version = null; continue; }
+    let cloud;
+    try { cloud = JSON.parse(rows[0].value); } catch { throw new Error("write_conflict_unreadable"); }
+    mine = mergeValues(base, mine, cloud);
+    base = cloud;
+    version = rows[0].updated_at ?? null;
+  }
+  throw new Error("write_conflict");
+}

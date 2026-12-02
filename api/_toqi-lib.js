@@ -312,16 +312,32 @@ export function makeGcal(getToken, fetchImpl = fetch) {
   };
 }
 
+// Lê TODAS as páginas do Google (nextPageToken). Nunca devolve lista parcial como se fosse completa:
+// página com erro ou limite de páginas estourado → { error:true } (quem usa não conclui nada disso).
+const GOOGLE_MAX_PAGES = 10;
 async function googleWindow(ctx, from, to) {
-  const res = await ctx.gcal("GET", "", {
-    params: {
-      timeMin: new Date(from + "T00:00:00-03:00").toISOString(), timeMax: new Date(to + "T23:59:59-03:00").toISOString(),
-      singleEvents: "true", orderBy: "startTime", maxResults: "250",
-    },
-  }).catch(() => undefined);
-  if (res === null) return { connected: false, events: [] };
-  if (!res || res.status !== 200) return { connected: true, events: [], error: true };
-  return { connected: true, events: (res.data.items || []).filter((g) => g.status !== "cancelled") };
+  const base = {
+    timeMin: new Date(from + "T00:00:00-03:00").toISOString(), timeMax: new Date(to + "T23:59:59-03:00").toISOString(),
+    singleEvents: "true", orderBy: "startTime", maxResults: "250",
+  };
+  const items = [];
+  let pageToken;
+  for (let page = 0; page < GOOGLE_MAX_PAGES; page++) {
+    const res = await ctx.gcal("GET", "", { params: pageToken ? { ...base, pageToken } : base }).catch(() => undefined);
+    if (res === null) return { connected: false, events: [] };
+    if (!res || res.status !== 200) return { connected: true, events: [], error: true };
+    items.push(...(res.data.items || []));
+    pageToken = res.data.nextPageToken;
+    if (!pageToken) return { connected: true, events: items.filter((g) => g.status !== "cancelled") };
+  }
+  return { connected: true, events: [], error: true };
+}
+
+// Marca estável desta chamada (token + Idempotency-Key). Vai gravada no item criado e serve para
+// reconhecer "isto já foi criado por esta mesma chamada" se a operação for repetida depois de uma
+// falha parcial (resposta perdida, erro ao gravar o registro de idempotência etc.).
+async function opMarker(ctx) {
+  return ctx.idemKey ? (await sha256Hex(`${ctx.tokenId}|${ctx.idemKey}`)).slice(0, 32) : null;
 }
 
 // ---------- leitura ----------
@@ -365,6 +381,7 @@ async function agendaMerged(ctx, from, to) {
       source: e.outlookId ? "outlook" : "local", googleId: e.googleId || null, read_only: !!e.outlookId,
       guests: gv ? (gv.attendees || []).filter((a) => !a.self).length : 0,
       recurring: !!(gv && gv.recurringEventId), recurringEventId: gv?.recurringEventId || null,
+      ...(gv && (() => { const g2 = googleToView(gv); return g2.title !== e.title || g2.date !== e.date || g2.time !== (e.time || ""); })() ? { out_of_sync: true } : {}),
     });
   }
   for (const ge of g.events) {
@@ -405,7 +422,10 @@ async function currentSnapshot(ctx, source) {
     }
   } else {
     const from = todayBR(-7), to = todayBR(90);
-    const { views: vs } = await agendaMerged(ctx, from, to);
+    const { views: vs, googleConnected, googleError } = await agendaMerged(ctx, from, to);
+    // Lista incompleta/ausente do Google viraria "compromissos apagados" falsos: melhor recusar.
+    if (!googleConnected) throw new ToqiError(409, "google_not_connected", { hint: "reconecte o Google Agenda no painel" });
+    if (googleError) throw new ToqiError(502, "google_incomplete", { hint: "não foi possível ler toda a agenda do Google; tente de novo" });
     for (const v of vs) {
       const full = await agendaView(v);
       const h = await itemHash({ ...full, hash: undefined });
@@ -469,11 +489,14 @@ export async function diaryAppend(ctx, body = {}) {
   const mood = MOOD_MAP[normalize(body.mood || "")] || "🙂";
   const tag = reqString(body.tag, "tag", 60);
   if (body.type !== undefined && !DIARY_TYPES.includes(body.type)) throw new ToqiError(400, "invalid_field", { field: "type", reason: `use ${DIARY_TYPES.join("|")}` });
-  const item = await kvMutate(ctx.sql, "diary_v1", (list) => {
-    const it = { id: nextId(list), text, mood, date: new Date().toISOString(), ...(tag ? { tag } : {}), ...(body.type ? { type: body.type } : {}), by: "toqi" };
-    return { list: [it, ...list], result: it };
+  const ik = await opMarker(ctx);
+  const { item, dup } = await kvMutate(ctx.sql, "diary_v1", (list) => {
+    const ex = ik && list.find((i) => i?.ik === ik);
+    if (ex) return { result: { item: ex, dup: true } }; // esta mesma chamada já gravou → não duplica
+    const it = { id: nextId(list), text, mood, date: new Date().toISOString(), ...(tag ? { tag } : {}), ...(body.type ? { type: body.type } : {}), by: "toqi", ...(ik ? { ik } : {}) };
+    return { list: [it, ...list], result: { item: it } };
   });
-  return { status: 201, body: { item: await diaryView(item) }, entity: "diary", entityId: item.id, detail: describeInput(body) };
+  return { status: dup ? 200 : 201, body: { item: await diaryView(item), ...(dup ? { deduplicated: true } : {}) }, entity: "diary", entityId: item.id, detail: { ...describeInput(body), ...(dup ? { deduplicated: true } : {}) } };
 }
 
 // ---------- tarefas ----------
@@ -501,15 +524,18 @@ export async function taskCreate(ctx, body = {}) {
   if (body.prio !== undefined && !PRIOS.includes(body.prio)) throw new ToqiError(400, "invalid_field", { field: "prio", reason: PRIOS.join("|") });
   const tags = cleanTags(body.tags) || [];
   const dueDate = cleanDue(body.dueDate) ?? null;
-  const item = await kvMutate(ctx.sql, "tasks_v1", (list) => {
+  const ik = await opMarker(ctx);
+  const { item, dup } = await kvMutate(ctx.sql, "tasks_v1", (list) => {
+    const ex = ik && list.find((i) => i?.ik === ik);
+    if (ex) return { result: { item: ex, dup: true } };
     const it = {
       id: nextId(list), text, prio: body.prio || "normal", status: "todo", done: false, date: new Date().toISOString(),
-      notes: [], updates: [], tags, dueDate, by: "toqi",
+      notes: [], updates: [], tags, dueDate, by: "toqi", ...(ik ? { ik } : {}),
       ...(tags.length === 0 && !dueDate ? { inbox: true } : {}), // sem tag e sem prazo → Caixa de Entrada
     };
-    return { list: [it, ...list], result: it };
+    return { list: [it, ...list], result: { item: it } };
   });
-  return { status: 201, body: { item: await taskView(item) }, entity: "task", entityId: item.id, detail: describeInput(body) };
+  return { status: dup ? 200 : 201, body: { item: await taskView(item), ...(dup ? { deduplicated: true } : {}) }, entity: "task", entityId: item.id, detail: { ...describeInput(body), ...(dup ? { deduplicated: true } : {}) } };
 }
 
 async function mutateTask(ctx, body, apply) {
@@ -519,10 +545,12 @@ async function mutateTask(ctx, body, apply) {
     const idx = list.findIndex((t) => String(t?.id) === String(id));
     if (idx < 0) throw new ToqiError(404, "not_found");
     const cur = list[idx];
+    const next = apply(cur);
+    // Já está como pedido (ex.: a chamada anterior chegou a gravar e foi repetida): nada a fazer.
+    if (stableStringify(next) === stableStringify(cur)) return { result: cur };
     if (body.expected_hash && body.expected_hash !== (await itemHash(cur))) {
       throw new ToqiError(409, "item_changed", { current: await taskView(cur), hint: "o item mudou desde a sua leitura; releia e decida" });
     }
-    const next = apply(cur);
     const copy = list.slice();
     copy[idx] = next;
     return { list: copy, result: next };
@@ -558,8 +586,13 @@ export async function taskComplete(ctx, body = {}) {
 // "Registrar avanço": acrescenta em `updates` (o mesmo campo que a tela de tarefas usa).
 export async function taskProgress(ctx, body = {}) {
   const text = reqString(body.text, "text", 2000, { required: true });
-  const entry = { text, date: new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }), by: "toqi" };
-  const next = await mutateTask(ctx, body, (cur) => ({ ...cur, updates: [...(Array.isArray(cur.updates) ? cur.updates : []), entry] }));
+  const ik = await opMarker(ctx);
+  const entry = { text, date: new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }), by: "toqi", ...(ik ? { ik } : {}) };
+  const next = await mutateTask(ctx, body, (cur) => {
+    const ups = Array.isArray(cur.updates) ? cur.updates : [];
+    if (ik && ups.some((u) => u?.ik === ik)) return cur; // este avanço já foi registrado por esta mesma chamada
+    return { ...cur, updates: [...ups, entry] };
+  });
   return { status: 200, body: { item: await taskView(next) }, entity: "task", entityId: body.id, detail: { fields: ["updates"], lengths: { text: text.length } } };
 }
 
@@ -602,25 +635,37 @@ function parseAgendaFields(f, { partial }) {
 export async function agendaCreate(ctx, body = {}) {
   const f = parseAgendaFields(body, { partial: false });
   const ev = { title: f.title, date: f.date, time: f.time || "", local: f.local || "", notes: f.notes || "", cat: f.cat || "Pessoal" };
+  const ik = await opMarker(ctx);
 
-  // Duplicata exata (mesmo título/dia/hora) — devolve o existente em vez de criar outro.
-  const existing = (await kvRead(ctx.sql, "events_v1")).list.find((e) => normalize(e?.title) === normalize(ev.title) && e.date === ev.date && (e.time || "") === ev.time);
+  // Duplicata (mesma chamada repetida, ou mesmo título/dia/hora) — devolve o existente em vez de criar outro.
+  const existing = (await kvRead(ctx.sql, "events_v1")).list.find((e) => (ik && e?.ik === ik) || (normalize(e?.title) === normalize(ev.title) && e.date === ev.date && (e.time || "") === ev.time));
   if (existing) {
     return { status: 200, body: { item: await agendaView({ ...existing, source: "local", googleId: existing.googleId || null }), deduplicated: true }, entity: "event", entityId: existing.id, detail: { deduplicated: true } };
   }
 
-  // Google primeiro: se criar lá, o id volta para o item local (o painel não reenvia nem duplica).
+  // Google primeiro, com id DETERMINÍSTICO (derivado da chave de idempotência): se a chamada for repetida
+  // depois de uma falha parcial (criou no Google mas não gravou local), o Google responde 409 e reaproveitamos
+  // o mesmo evento — nunca cria um segundo.
   let googleId = null, google = "not_connected";
-  const g = await ctx.gcal("POST", "", { body: googleBodyFor(ev) }).catch(() => undefined);
-  if (g === undefined || (g && g.status >= 300)) google = "failed";
-  else if (g) { googleId = g.data?.id || null; google = googleId ? "synced" : "failed"; }
+  const wanted = ik ? { id: ik } : {}; // hex minúsculo 0-9a-f: válido como id de evento do Google
+  const g = await ctx.gcal("POST", "", { body: { ...googleBodyFor(ev), ...wanted } }).catch(() => undefined);
+  if (g === undefined) google = "failed";
+  else if (g) {
+    if (g.status < 300) { googleId = g.data?.id || null; google = googleId ? "synced" : "failed"; }
+    else if (g.status === 409 && ik) {
+      const cur = await ctx.gcal("GET", "/" + ik).catch(() => undefined);
+      if (cur && cur.status === 200 && cur.data?.status !== "cancelled") { googleId = ik; google = "synced"; } else google = "failed";
+    } else google = "failed";
+  }
 
-  const item = await kvMutate(ctx.sql, "events_v1", (list) => {
-    const it = { id: nextId(list), ...ev, ...(googleId ? { googleId } : {}), by: "toqi" };
-    return { list: [...list, it], result: it };
+  const { item, dup } = await kvMutate(ctx.sql, "events_v1", (list) => {
+    const ex = ik && list.find((e) => e?.ik === ik);
+    if (ex) return { result: { item: ex, dup: true } };
+    const it = { id: nextId(list), ...ev, ...(googleId ? { googleId } : {}), by: "toqi", ...(ik ? { ik } : {}) };
+    return { list: [...list, it], result: { item: it } };
   });
-  const view = await agendaView({ ...item, source: "local", googleId, guests: 0, recurring: false, read_only: false });
-  return { status: 201, body: { item: view, google }, entity: "event", entityId: item.id, detail: { ...describeInput(body), google } };
+  const view = await agendaView({ ...item, source: "local", googleId: item.googleId || googleId, guests: 0, recurring: false, read_only: false });
+  return { status: dup ? 200 : 201, body: { item: view, google, ...(dup ? { deduplicated: true } : {}) }, entity: "event", entityId: item.id, detail: { ...describeInput(body), google } };
 }
 
 // Localiza o compromisso (local e/ou Google). Outlook: só leitura.
@@ -665,6 +710,15 @@ function confirmationRequired(preview) {
   return new ToqiError(409, "confirmation_required", { preview, hint: "mostre isso ao usuário e reenvie com confirm:true se ele confirmar" });
 }
 
+// Remove do corpo do PATCH o que o evento do Google já tem.
+function dropUnchanged(gBody, gEvent) {
+  for (const k of ["summary", "location", "description"]) {
+    if (k in gBody && (gEvent[k] || "") === (gBody[k] || "")) delete gBody[k];
+  }
+  const sameMoment = (want, have) => !!want && !!have && (want.dateTime ? String(have.dateTime || "").slice(0, 19) === want.dateTime : have.date === want.date && !have.dateTime);
+  if (gBody.start && gBody.end && sameMoment(gBody.start, gEvent.start) && sameMoment(gBody.end, gEvent.end)) { delete gBody.start; delete gBody.end; }
+}
+
 export async function agendaUpdate(ctx, body = {}) {
   const f = body.fields;
   if (!isObj(f) || Array.isArray(f) || !Object.keys(f).length) throw new ToqiError(400, "invalid_field", { field: "fields", reason: "required" });
@@ -687,6 +741,7 @@ export async function agendaUpdate(ctx, body = {}) {
   }
 
   let google = ev.googleId ? "synced" : "not_linked";
+  let googleChanged = false;
   if (ev.googleId && ev.gEvent) {
     const gBody = {};
     if (patch.title !== undefined) gBody.summary = patch.title;
@@ -706,25 +761,32 @@ export async function agendaUpdate(ctx, body = {}) {
         gBody.end = { date: nextDay(date) };
       }
     }
+    dropUnchanged(gBody, ev.gEvent); // retry depois de falha parcial: o Google já está como pedido → não altera nem avisa de novo
     if (Object.keys(gBody).length) {
       const r = await ctx.gcal("PATCH", "/" + encodeURIComponent(ev.googleId), { body: gBody, params: { sendUpdates: notify } });
       if (r === null) throw new ToqiError(409, "google_not_connected");
       if (r.status === 403) throw new ToqiError(403, "google_forbidden", { hint: "você não é o organizador deste evento" });
       if (r.status >= 300) throw new ToqiError(502, "google_error", { upstream_status: r.status }); // nada local foi alterado
-    }
+      googleChanged = true;
+    } else google = "unchanged";
   }
 
   if (ev.local) {
-    await kvMutate(ctx.sql, "events_v1", (list) => {
-      const idx = list.findIndex((e) => String(e?.id) === String(ev.local.id));
-      if (idx < 0) return { result: null };
-      const copy = list.slice();
-      copy[idx] = { ...list[idx], ...patch };
-      return { list: copy, result: copy[idx] };
-    });
+    try {
+      await kvMutate(ctx.sql, "events_v1", (list) => {
+        const idx = list.findIndex((e) => String(e?.id) === String(ev.local.id));
+        if (idx < 0) return { result: null };
+        const copy = list.slice();
+        copy[idx] = { ...list[idx], ...patch };
+        return { list: copy, result: copy[idx] };
+      });
+    } catch (e) {
+      // Google já está alterado; o espelho local não. Repetir a MESMA chamada conclui só o que falta.
+      throw new ToqiError(503, "local_mirror_failed", { google: googleChanged ? "updated" : "unchanged", hint: "o Google Agenda já foi alterado (e os convidados avisados); repita a mesma chamada com a mesma Idempotency-Key para concluir o espelho local" });
+    }
   }
   const view = await agendaView({ ...ev.current, ...patch, guests: ev.guests, recurring: ev.recurring });
-  return { status: 200, body: { item: view, google, guests_notified: notify === "all" ? ev.guests : 0 }, entity: "event", entityId: body.id, detail: { ...describeInput(f), google, guests_notified: notify === "all" ? ev.guests : 0 } };
+  return { status: 200, body: { item: view, google, guests_notified: googleChanged && notify === "all" ? ev.guests : 0 }, entity: "event", entityId: body.id, detail: { ...describeInput(f), google, guests_notified: googleChanged && notify === "all" ? ev.guests : 0 } };
 }
 
 function pick(v) {
@@ -732,7 +794,17 @@ function pick(v) {
 }
 
 export async function agendaCancel(ctx, body = {}) {
-  const ev = await resolveEvent(ctx, body.id);
+  let ev;
+  try {
+    ev = await resolveEvent(ctx, body.id);
+  } catch (e) {
+    // Cancelar é idempotente: se já não existe (ex.: a chamada anterior concluiu e foi repetida), é sucesso —
+    // mas só depois do usuário confirmar; sem confirm, "não existe" continua sendo 404 (nada a confirmar).
+    if (e instanceof ToqiError && e.code === "not_found" && body.confirm === true) {
+      return { status: 200, body: { cancelled: true, already_gone: true, google: "already_gone", guests_notified: 0 }, entity: "event", entityId: body.id, detail: { already_gone: true } };
+    }
+    throw e;
+  }
   if (body.expected_hash && body.expected_hash !== (await agendaCoreHash(ev.current))) {
     throw new ToqiError(409, "item_changed", { current: await agendaView({ ...ev.current, guests: ev.guests, recurring: ev.recurring }), hint: "o compromisso mudou desde a sua leitura; releia e decida" });
   }
@@ -748,28 +820,34 @@ export async function agendaCancel(ctx, body = {}) {
 
   // 1) Google primeiro. Se falhar, nada local muda (o evento não "some" só do painel e volta depois).
   let google = ev.googleId ? "deleted" : "not_linked";
+  let notified = 0;
   if (ev.googleId && ev.gEvent) {
     const targetId = scope === "series" ? ev.recurringEventId : ev.googleId;
     const r = await ctx.gcal("DELETE", "/" + encodeURIComponent(targetId), { params: { sendUpdates: notify } });
     if (r === null) throw new ToqiError(409, "google_not_connected");
     if (r.status === 403) throw new ToqiError(403, "google_forbidden", { hint: "você não é o organizador deste evento" });
     if (r.status >= 300 && r.status !== 404 && r.status !== 410) throw new ToqiError(502, "google_error", { upstream_status: r.status });
-  } else if (ev.googleId) google = "already_gone";
+    notified = notify === "all" ? ev.guests : 0;
+  } else if (ev.googleId) google = "already_gone"; // já removido no Google (ex.: tentativa anterior); só falta o espelho local
 
   // 2) Espelho local: guarda na lixeira (recuperável) e remove da agenda.
   if (ev.local) {
-    await kvMutate(ctx.sql, "events_v1", (list) => {
-      const idx = list.findIndex((e) => String(e?.id) === String(ev.local.id));
-      if (idx < 0) return { result: null };
-      return { list: list.filter((_, i) => i !== idx), result: list[idx] };
-    }).then(async (removed) => {
-      if (!removed) return;
-      await kvMutate(ctx.sql, "events_v1_trash_v1", (trash) => ({
-        list: [{ ...removed, deletedAt: new Date().toISOString(), deletedBy: "toqi" }, ...trash].slice(0, 500), result: true,
-      }));
-    });
+    try {
+      const removed = await kvMutate(ctx.sql, "events_v1", (list) => {
+        const idx = list.findIndex((e) => String(e?.id) === String(ev.local.id));
+        if (idx < 0) return { result: null };
+        return { list: list.filter((_, i) => i !== idx), result: list[idx] };
+      });
+      if (removed) {
+        await kvMutate(ctx.sql, "events_v1_trash_v1", (trash) => ({
+          list: [{ ...removed, deletedAt: new Date().toISOString(), deletedBy: "toqi" }, ...trash.filter((t) => String(t?.id) !== String(removed.id))].slice(0, 500), result: true,
+        }));
+      }
+    } catch (e) {
+      throw new ToqiError(503, "local_mirror_failed", { google: google === "deleted" ? "deleted" : google, hint: "o Google Agenda já foi atualizado; repita a mesma chamada (mesma Idempotency-Key) para concluir a remoção local" });
+    }
   }
-  return { status: 200, body: { cancelled: true, google, guests_notified: notify === "all" ? ev.guests : 0, recurrence_scope: scope }, entity: "event", entityId: body.id, detail: { google, guests_notified: notify === "all" ? ev.guests : 0, recurrence_scope: scope } };
+  return { status: 200, body: { cancelled: true, google, guests_notified: notified, recurrence_scope: scope }, entity: "event", entityId: body.id, detail: { google, guests_notified: notified, recurrence_scope: scope } };
 }
 
 // ---------- tabela de ações ----------
