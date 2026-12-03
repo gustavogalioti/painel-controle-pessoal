@@ -1,5 +1,6 @@
 export const config = { runtime: "edge" };
 import { neon } from "@neondatabase/serverless";
+import { databaseUrl } from "./_db-url.js";
 import { verifyOAuthState } from "./_auth-lib.js";
 
 const APP_URL = "https://painel-controle-pearl.vercel.app";
@@ -53,7 +54,7 @@ export default async function handler(req) {
       return Response.redirect(`${APP_URL}/?outlook=error&account=${account}`, 302);
     }
 
-    const sql = neon(process.env.DATABASE_URL);
+    const sql = neon(databaseUrl());
     await sql`CREATE TABLE IF NOT EXISTS outlook_auth (
       account TEXT PRIMARY KEY,
       access_token TEXT,

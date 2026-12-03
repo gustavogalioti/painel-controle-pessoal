@@ -1,5 +1,6 @@
 export const config = { runtime: "edge" };
 import { neon } from "@neondatabase/serverless";
+import { databaseUrl } from "./_db-url.js";
 import { getValidToken } from "./google-calendar.js";
 import {
   ACTIONS, ToqiError, ensureToqiTables, authenticate, clearAuthFailures, checkTokenRate, audit, pruneOld,
@@ -115,6 +116,6 @@ export function makeToqiHandler(deps) {
 }
 
 export default makeToqiHandler({
-  getSql: () => neon(process.env.DATABASE_URL),
+  getSql: () => neon(databaseUrl()),
   getGcal: (sql) => makeGcal(() => getValidToken(sql)),
 });

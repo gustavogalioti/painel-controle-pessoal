@@ -6,6 +6,7 @@
 // (máx. 3/dia, silêncio 22h–8h, ≥ 2 h entre pushes, sem repetir o tipo, cancela se o app foi aberto há pouco).
 // Os lembretes de agenda e o check-in de tarefas da era "assistente" NÃO existem mais. Nada do painel é lido aqui.
 import { neon } from "@neondatabase/serverless";
+import { databaseUrl } from "./_db-url.js";
 import webpush from "web-push";
 import { pedroAtivo } from "./_pedro-standby.js";
 import { callLlmChain } from "./pedro.js";
@@ -42,7 +43,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const sql = neon(process.env.DATABASE_URL);
+    const sql = neon(databaseUrl());
     const vapidOk = !!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
     if (vapidOk) webpush.setVapidDetails(process.env.VAPID_SUBJECT || "mailto:contato@example.com", process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
     const result = await runCronTick(sql, Date.now(), { callLlm: callLlmChain, vapidOk, sendPush: (subs, payload) => sendPushToAll(sql, subs, payload) });

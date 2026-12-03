@@ -1,5 +1,6 @@
 export const config = { runtime: "edge" };
 import { neon } from "@neondatabase/serverless";
+import { databaseUrl } from "./_db-url.js";
 import { getValidToken } from "./google-calendar.js";
 import { getValidToken as getOutlookToken } from "./outlook-calendar.js";
 import { requireSession, getClientIp } from "./_auth-lib.js";
@@ -1451,7 +1452,7 @@ export default async function handler(req) {
   }
 
   try {
-    const sql = neon(process.env.DATABASE_URL);
+    const sql = neon(databaseUrl());
 
     if (req.method === "GET" && searchParams.get("action") === "snapshot") {
       const texto = await getSnapshotText(sql, searchParams.get("dia") || "");

@@ -1,4 +1,5 @@
 import { neon } from "@neondatabase/serverless";
+import { databaseUrl } from "./_db-url.js";
 import { kvReadTracked, kvWriteTracked } from "./_kv-cas.js";
 import { fetchAllGoogleEvents } from "./_google-pages.js";
 import { ensureTable as ensureGoogleAuthTable, getValidToken as getValidGoogleToken } from "./google-calendar.js";
@@ -110,7 +111,7 @@ export function makeHandler(actionName, fn) {
     const params = (body && typeof body === "object" && body.params) || body || {};
 
     try {
-      const sql = neon(process.env.DATABASE_URL);
+      const sql = neon(databaseUrl());
       const result = await fn(sql, params);
       if (result.fieldError) {
         await logAudit(sql, { action: actionName, params, result: "error", error: result.fieldError });
@@ -126,7 +127,7 @@ export function makeHandler(actionName, fn) {
       return ok({ action: actionName, ...rest, ...(rest.item ? { deduplicated: !!rest.deduplicated } : {}) });
     } catch (e) {
       try {
-        const sql = neon(process.env.DATABASE_URL);
+        const sql = neon(databaseUrl());
         await logAudit(sql, { action: actionName, params, result: "error", error: "internal_error" });
       } catch {}
       return err(500, "internal_error");

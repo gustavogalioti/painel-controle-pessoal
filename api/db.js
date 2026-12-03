@@ -1,5 +1,6 @@
 export const config = { runtime: "edge" };
 import { neon } from "@neondatabase/serverless";
+import { databaseUrl } from "./_db-url.js";
 import { requireSession } from "./_auth-lib.js";
 import { kvCasWrite, kvBlindWrite } from "./_kv-cas.js";
 
@@ -34,7 +35,7 @@ export default async function handler(req) {
   }
 
   try {
-    const sql = neon(process.env.DATABASE_URL);
+    const sql = neon(databaseUrl());
     await initTables(sql);
 
     const { searchParams } = new URL(req.url);

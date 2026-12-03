@@ -1,5 +1,6 @@
 export const config = { runtime: "edge" };
 import { neon } from "@neondatabase/serverless";
+import { databaseUrl } from "./_db-url.js";
 import { requireSession } from "./_auth-lib.js";
 
 // Script de migração ÚNICA (tabelas antigas -> sync_kv), rodado manualmente uma
@@ -16,7 +17,7 @@ export default async function handler(req) {
     return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: CORS });
   }
   try {
-    const sql = neon(process.env.DATABASE_URL);
+    const sql = neon(databaseUrl());
     const ts = new Date().toISOString();
     const results = {};
 
