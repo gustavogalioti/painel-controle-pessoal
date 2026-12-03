@@ -5,7 +5,9 @@ import { ensureTable as ensureGoogleAuthTable, getValidToken as getValidGoogleTo
 // Biblioteca compartilhada do Gus OS — usada pelo endpoint genérico
 // (api/chatgpt.js, mantido por compatibilidade) e pelos 6 endpoints
 // dedicados em api/chatgpt/*.js (usados pelo Custom GPT, para permitir
-// classificação de risco por operação via x-openai-isConsequential).
+// classificação de risco por operação via x-openai-isConsequential),
+// e agora também pelos endpoints da Muse em api/muse/*.js (mesma lógica,
+// auth própria via MUSE_API_SECRET e log de auditoria separado).
 //
 // Arquivos com "_" no início do nome (como este) não viram rotas na
 // Vercel — é só um módulo importado pelos outros.
@@ -31,6 +33,7 @@ const DEDUPE_WINDOW_MS = 20000;
 // Log de auditoria — guardado no próprio sync_kv (sem tabela nova),
 // lista com cap para não crescer indefinidamente.
 const AUDIT_KEY = "chatgpt_audit_log_v1";
+const MUSE_AUDIT_KEY = "muse_audit_log_v1";
 const AUDIT_CAP = 300;
 
 export function nowISO() {
@@ -69,11 +72,11 @@ export async function setKvList(sql, key, list) {
             ON CONFLICT (key) DO UPDATE SET value=${value}, updated_at=${ts}`;
 }
 
-async function logAudit(sql, entry) {
+async function logAudit(sql, entry, auditKey = AUDIT_KEY) {
   try {
-    const log = await getKvList(sql, AUDIT_KEY);
+    const log = await getKvList(sql, auditKey);
     log.unshift({ ts: nowISO(), ...entry });
-    await setKvList(sql, AUDIT_KEY, log.slice(0, AUDIT_CAP));
+    await setKvList(sql, auditKey, log.slice(0, AUDIT_CAP));
   } catch {
     // Log é best-effort — uma falha aqui nunca deve derrubar a ação real.
   }
@@ -96,6 +99,60 @@ export function requireAuth(req) {
   const auth = req.headers.get("authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
   return !!process.env.CHATGPT_API_SECRET && token === process.env.CHATGPT_API_SECRET;
+}
+
+// ---------- Muse ----------
+// Auth própria, isolada do ChatGPT/Jarbas: Bearer MUSE_API_SECRET.
+// Revogar a Muse é só apagar/rotacionar essa variável na Vercel,
+// sem afetar CHATGPT_API_SECRET nem JARBAS_API_KEY.
+export function requireMuseAuth(req) {
+  const auth = req.headers.get("authorization") || "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  return !!process.env.MUSE_API_SECRET && token === process.env.MUSE_API_SECRET;
+}
+
+// Envelope comum para os endpoints dedicados da Muse em api/muse/*.js:
+// mesmo comportamento de makeHandler, mas com requireMuseAuth e
+// log de auditoria separado (muse_audit_log_v1).
+export function makeMuseHandler(actionName, fn) {
+  return async function handler(req) {
+    if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+    if (req.method !== "POST") return err(405, "method_not_allowed");
+    if (!requireMuseAuth(req)) return err(401, "unauthorized");
+
+    let body;
+    try {
+      body = await req.json();
+    } catch {
+      return err(400, "invalid_json_body");
+    }
+
+    const params = (body && typeof body === "object" && body.params) || body || {};
+
+    try {
+      const sql = neon(process.env.DATABASE_URL);
+      const result = await fn(sql, params);
+      if (result.fieldError) {
+        await logAudit(sql, { source: "muse", action: actionName, params, result: "error", error: result.fieldError }, MUSE_AUDIT_KEY);
+        return err(400, result.fieldError);
+      }
+      await logAudit(sql, {
+        source: "muse",
+        action: actionName,
+        params,
+        result: "ok",
+        summary: result.item ? { id: result.item.id } : { count: result.count },
+      }, MUSE_AUDIT_KEY);
+      const { fieldError, ...rest } = result;
+      return ok({ action: actionName, ...rest, ...(rest.item ? { deduplicated: !!rest.deduplicated } : {}) });
+    } catch (e) {
+      try {
+        const sql = neon(process.env.DATABASE_URL);
+        await logAudit(sql, { source: "muse", action: actionName, params, result: "error", error: "internal_error" }, MUSE_AUDIT_KEY);
+      } catch {}
+      return err(500, "internal_error");
+    }
+  };
 }
 
 // Envelope comum para os 6 endpoints dedicados: cuida de método, auth,
