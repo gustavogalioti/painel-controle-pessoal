@@ -4100,6 +4100,94 @@ function JarbasCriacoesTab({ mem, setMem }) {
   );
 }
 
+// ─── Acesso da Toqi: criar/revogar o token da assistente (API /api/toqi) pela tela ───
+// O token aparece UMA vez (só fica na memória desta tela); no banco guardamos apenas o hash.
+function ToqiAcessoCard() {
+  const [tokens, setTokens] = useState(null);
+  const [novo, setNovo] = useState(null);
+  const [preset, setPreset] = useState("full");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [copiado, setCopiado] = useState(false);
+
+  const call = async (method, body) => {
+    const r = await fetch("/api/toqi-admin", {
+      method,
+      headers: { "Content-Type": "application/json", "x-painel": "1" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.hint || j.error || `HTTP ${r.status}`);
+    return j;
+  };
+  const load = async () => {
+    try { setTokens((await call("GET")).tokens); setErr(""); } catch (e) { setErr("Não consegui carregar: " + e.message); }
+  };
+  useEffect(() => { load(); }, []);
+
+  const criar = async () => {
+    setBusy(true); setErr(""); setCopiado(false);
+    try {
+      const j = await call("POST", { action: "create", name: "Toqi", preset, days: 90 });
+      setNovo(j);
+      await load();
+    } catch (e) { setErr("Não foi possível criar: " + e.message); }
+    setBusy(false);
+  };
+  const revogar = async (id) => {
+    if (!window.confirm("Revogar este token? A Toqi perde o acesso na hora.")) return;
+    try { await call("POST", { action: "revoke", id }); await load(); } catch (e) { setErr("Não foi possível revogar: " + e.message); }
+  };
+  const copiar = async () => {
+    try { await navigator.clipboard.writeText(novo.token); setCopiado(true); } catch { setErr("Não consegui copiar automaticamente: selecione o texto e copie."); }
+  };
+  const fmt = (iso) => iso ? new Date(iso).toLocaleDateString("pt-BR") : "—";
+  const ativo = (t) => !t.revoked_at && (!t.expires_at || Date.parse(t.expires_at) > Date.now());
+  const btn = { background: "var(--accent)", color: "#fff", border: "none", borderRadius: 8, padding: "8px 14px", fontWeight: 700, cursor: "pointer", fontSize: 13 };
+
+  return (
+    <JarbasSectionCard title="Acesso da Toqi" subtitle="Crie o token que a Toqi usa para ler e atualizar o painel. Vale 90 dias, você revoga quando quiser e o painel registra o que ela fez (sem guardar o texto).">
+      {novo && (
+        <div style={{ border: "1px solid var(--accent)", borderRadius: 10, padding: 12, marginBottom: 14 }}>
+          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>Token criado — copie agora, ele não será mostrado de novo</div>
+          <div style={{ fontFamily: "monospace", fontSize: 13, wordBreak: "break-all", background: "var(--bg-sub)", padding: 10, borderRadius: 8, userSelect: "all" }}>{novo.token}</div>
+          <div style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <button onClick={copiar} style={btn}>{copiado ? "Copiado ✓" : "Copiar token"}</button>
+            <button onClick={() => setNovo(null)} style={{ ...btn, background: "transparent", color: "var(--text-2)", border: "1px solid var(--border)" }}>Já copiei, fechar</button>
+          </div>
+          <div style={{ fontSize: 12, color: "var(--text-3)", marginTop: 8 }}>Cole na configuração da Toqi. Vence em {fmt(novo.expires_at)}.</div>
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+        <select value={preset} onChange={(e) => setPreset(e.target.value)} style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg-sub)", color: "var(--text-1)", fontSize: 13 }}>
+          <option value="full">Ler e escrever (recomendado)</option>
+          <option value="read">Só ler</option>
+          <option value="write">Só escrever</option>
+        </select>
+        <button onClick={criar} disabled={busy} style={{ ...btn, opacity: busy ? 0.6 : 1 }}>{busy ? "Criando…" : "Criar token da Toqi"}</button>
+      </div>
+      {err && <div style={{ color: "#f07070", fontSize: 13, marginBottom: 10 }}>{err}</div>}
+      {tokens === null ? <div style={{ fontSize: 13, color: "var(--text-3)" }}>Carregando…</div> : tokens.length === 0 ? (
+        <div style={{ fontSize: 13, color: "var(--text-3)" }}>Nenhum token criado ainda.</div>
+      ) : (
+        <div style={{ display: "grid", gap: 8 }}>
+          {[...tokens].reverse().map((t) => (
+            <div key={t.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center", border: "1px solid var(--border)", borderRadius: 8, padding: "8px 12px", opacity: ativo(t) ? 1 : 0.5, flexWrap: "wrap" }}>
+              <div style={{ fontSize: 13 }}>
+                <b>{t.name}</b> · {String(t.scopes).split(",").length === 6 ? "ler e escrever" : String(t.scopes).includes("append") || String(t.scopes).includes("write") ? "só escrever" : "só ler"}
+                <div style={{ fontSize: 11, color: "var(--text-3)" }}>
+                  criado {fmt(t.created_at)} · {t.revoked_at ? `revogado ${fmt(t.revoked_at)}` : `vence ${fmt(t.expires_at)}`} · último uso: {t.last_used_at ? new Date(t.last_used_at).toLocaleString("pt-BR") : "nunca"}
+                </div>
+              </div>
+              {ativo(t) && <button onClick={() => revogar(t.id)} style={{ background: "none", border: "1px solid var(--border)", borderRadius: 8, padding: "5px 10px", color: "var(--text-2)", cursor: "pointer", fontSize: 12 }}>Revogar</button>}
+            </div>
+          ))}
+        </div>
+      )}
+    </JarbasSectionCard>
+  );
+}
+
 // ─── Sistema: só leitura do que já existe no blob ───
 function JarbasSistemaTab({ mem }) {
   return (
@@ -4110,6 +4198,7 @@ function JarbasSistemaTab({ mem }) {
       <JarbasSectionCard title="Localização atual" subtitle="Usada pra clima e pro briefing matinal.">
         <div style={{ fontSize: 14 }}>{mem?.location?.cidade || "ainda não configurada"}</div>
       </JarbasSectionCard>
+      <ToqiAcessoCard />
       <p style={{ color: "var(--text-3)", fontSize: 12 }}>Pra trocar a URL do Worker ou a senha de sincronização, use o menu Configurações dentro do próprio app do Jarbas (companion).</p>
     </div>
   );

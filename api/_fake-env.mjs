@@ -35,6 +35,7 @@ export function makeDb() {
     }
     // tokens
     if (q.startsWith("INSERT INTO integration_tokens")) { db.tokens.push({ id: v[0], name: v[1], token_hash: v[2], scopes: v[3], created_at: v[4], expires_at: v[5], revoked_at: null, last_used_at: null }); return []; }
+    if (q.startsWith("SELECT id, name, scopes, created_at")) return db.tokens.map(({ token_hash, ...t }) => t);
     if (q.startsWith("SELECT id, name, scopes, expires_at, revoked_at")) return db.tokens.filter((t) => t.token_hash === v[0]);
     if (q.startsWith("UPDATE integration_tokens SET last_used_at")) { const t = db.tokens.find((x) => x.id === v[1]); if (t) t.last_used_at = v[0]; return []; }
     if (q.startsWith("UPDATE integration_tokens SET revoked_at")) { const t = db.tokens.find((x) => x.id === v[1] && !x.revoked_at); if (!t) return []; t.revoked_at = v[0]; return [{ id: t.id }]; }
