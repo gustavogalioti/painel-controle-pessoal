@@ -1,5 +1,6 @@
 export const config = { runtime: "edge" };
 import { neon } from "@neondatabase/serverless";
+import { databaseUrl } from "./_db-url.js";
 import {
   hasValidSession, createSessionCookie, clearSessionCookie,
   constantTimeEqual, getClientIp, checkRateLimit, recordFailedAttempt, clearRateLimit,
@@ -38,7 +39,7 @@ export default async function handler(req) {
       return json({ error: "auth_not_configured" }, 500);
     }
 
-    const sql = neon(process.env.DATABASE_URL);
+    const sql = neon(databaseUrl());
     const ip = getClientIp(req);
 
     const rl = await checkRateLimit(sql, ip);

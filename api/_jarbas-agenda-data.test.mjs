@@ -9,7 +9,7 @@ import { diasEntre, weekdayLabel, getAgendaPorDataText } from "./jarbas.js";
 function makeMockSql(eventsLocais) {
   const sql = (strings, ...values) => {
     const text = strings.join(" ");
-    if (text.includes("SELECT value FROM sync_kv")) {
+    if (text.includes("SELECT value FROM sync_kv") || text.includes("SELECT value, updated_at FROM sync_kv")) {
       const key = values[0];
       if (key === "events_v1") return Promise.resolve([{ value: JSON.stringify(eventsLocais) }]);
       return Promise.resolve([]);

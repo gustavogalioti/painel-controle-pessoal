@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import DailyCenter from "./DailyCenter.jsx";
 import { PEDRO_ATIVO } from "./pedro-standby.js";
 import { temMencaoJarbas, montarRecadoDeMencao } from "./jarbas-mention-lib.js";
+import { mergeValues } from "./kv-merge-lib.js";
 
 // ─── ICONS ───────────────────────────────────────────────────────────────────
 const Icon = ({ path, size = 18, color = "currentColor" }) => (
@@ -164,6 +165,46 @@ const KV = {
   del: async (key) => {
     try { await fetch(`/api/db?table=sync_kv&key=${encodeURIComponent(key)}`, { method: "DELETE" }); } catch {}
   },
+  // Leitura com versão: { value, updatedAt } (value null = chave ainda não existe). Lança se falhar.
+  getMeta: async (key) => {
+    const r = await fetch(`/api/db?table=sync_kv&key=${encodeURIComponent(key)}&meta=1`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    if (!j || typeof j !== "object" || !("value" in j)) throw new Error("resposta inesperada");
+    return { value: j.value ? JSON.parse(j.value) : null, updatedAt: j.updated_at ?? null };
+  },
+  // Grava só se a nuvem ainda estiver na versão `base` (null = ainda não existia; undefined = grava por cima).
+  // Devolve { ok, updatedAt } | { ok:false, conflict:true, cloud, updatedAt } | { ok:false }.
+  setCas: async (key, value, base) => {
+    try {
+      const payload = { key, value: JSON.stringify(value) };
+      if (base !== undefined) payload.baseUpdatedAt = base;
+      const r = await fetch(`/api/db?table=sync_kv`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (r.status === 409) {
+        const j = await r.json();
+        return { ok: false, conflict: true, cloud: j.value ? JSON.parse(j.value) : null, updatedAt: j.updated_at ?? null };
+      }
+      if (!r.ok) return { ok: false };
+      const j = await r.json().catch(() => ({}));
+      return { ok: true, updatedAt: j.updated_at ?? null };
+    } catch { return { ok: false }; }
+  },
+  // Lê-altera-grava com verificação de versão, repetindo se alguém gravou no meio.
+  update: async (key, fn, tries = 5) => {
+    try {
+      for (let i = 0; i < tries; i++) {
+        const { value, updatedAt } = await KV.getMeta(key);
+        const res = await KV.setCas(key, fn(value), updatedAt);
+        if (res.ok) return true;
+        if (!res.conflict) return false;
+      }
+    } catch {}
+    return false;
+  },
 };
 
 
@@ -178,9 +219,7 @@ async function pushJarbasRecadoFromMention(texto, origem) {
   const recado = montarRecadoDeMencao(texto, origem, { id: Date.now(), at: nowISO() });
   if (!recado) return;
   try {
-    const atual = (await KV.get("jarbas_recados_v1")) || [];
-    const lista = Array.isArray(atual) ? atual : [];
-    await KV.set("jarbas_recados_v1", [recado, ...lista]);
+    await KV.update("jarbas_recados_v1", (atual) => [recado, ...(Array.isArray(atual) ? atual : [])]);
   } catch {}
 }
 // Realce visual simples (chip ciano) pra quando o campo contém "@jarbas" — aparece
@@ -225,24 +264,83 @@ function useKV(key, def) {
   dataRef.current = data;
   const savingRef = useRef(false); // true briefly after a local save, to avoid self-clobber
   const dirtyRef = useRef(false);  // true quando a última escrita na nuvem falhou (não sobrescrever o local)
+  // Versão da nuvem que este cliente conhece (updated_at) e o valor dessa versão. A gravação só vale
+  // se a nuvem ainda estiver nessa versão; se outro escritor (outra aba, Jarbas, Toqi) passou na frente,
+  // o servidor responde 409 e mesclamos em vez de apagar o trabalho dele. undefined = versão ainda
+  // desconhecida → grava por cima como antes.
+  const versionRef = useRef(undefined);
+  const baseRef = useRef(null);
+  const queueRef = useRef(Promise.resolve()); // uma gravação por vez, sempre do estado local mais recente
+  const inflightRef = useRef(0); // gravações em andamento/na fila: enquanto houver, pull não sobrescreve o local
+
+  const adoptLocal = (value) => {
+    dataRef.current = value;
+    setData(value);
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+  };
+
+  // Grava o estado local atual; em conflito, mescla com a nuvem e tenta de novo (até 5 vezes).
+  // Nunca grava "no escuro": se a versão da nuvem ainda é desconhecida, lê primeiro e mescla.
+  const writeNow = async () => {
+    inflightRef.current++;
+    try {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        if (versionRef.current === undefined) {
+          let meta;
+          try { meta = await KV.getMeta(key); } catch { break; } // sem versão não grava; fica pendente e tenta de novo
+          versionRef.current = meta.updatedAt;
+          baseRef.current = undefined; // não sei o que EU mudei → nada da nuvem some
+          if (meta.value !== null) {
+            const merged = mergeValues(undefined, dataRef.current, meta.value);
+            if (JSON.stringify(merged) !== JSON.stringify(dataRef.current)) adoptLocal(merged);
+            baseRef.current = meta.value;
+          }
+        }
+        const local = dataRef.current;
+        const res = await KV.setCas(key, local, versionRef.current);
+        if (res.ok) {
+          versionRef.current = res.updatedAt ?? undefined;
+          baseRef.current = local;
+          dirtyRef.current = false; setSyncError(false);
+          return true;
+        }
+        if (!res.conflict) break;
+        const merged = mergeValues(baseRef.current, local, res.cloud);
+        versionRef.current = res.updatedAt;
+        baseRef.current = res.cloud;
+        if (JSON.stringify(merged) !== JSON.stringify(local)) adoptLocal(merged);
+      }
+      dirtyRef.current = true; setSyncError(true);
+      return false;
+    } finally {
+      inflightRef.current--;
+    }
+  };
+  const enqueueWrite = () => {
+    inflightRef.current++; // conta já na fila (decrementa quando a gravação termina)
+    const p = queueRef.current.then(writeNow, writeNow).finally(() => { inflightRef.current--; });
+    queueRef.current = p.catch(() => {});
+    return p;
+  };
 
   const pull = () => {
     // Escrita pendente que falhou: reenvia o local em vez de sobrescrevê-lo com o valor antigo da nuvem
     if (dirtyRef.current) {
-      return KV.set(key, dataRef.current).then(ok => {
-        if (ok) { dirtyRef.current = false; setSyncError(false); }
-        setSynced(true);
-      });
+      return enqueueWrite().finally(() => setSynced(true));
     }
-    return KV.getStrict(key).then(cloud => {
+    return KV.getMeta(key).then(({ value: cloud, updatedAt }) => {
       setSyncError(false);
-      if (cloud !== null && !savingRef.current) {
-        // Only update if actually different (avoid needless re-renders)
-        const cloudStr = JSON.stringify(cloud);
-        const localStr = JSON.stringify(dataRef.current);
-        if (cloudStr !== localStr) {
-          setData(cloud);
-          try { localStorage.setItem(key, cloudStr); } catch {}
+      if (!savingRef.current && inflightRef.current === 0) {
+        versionRef.current = updatedAt;
+        baseRef.current = cloud;
+        if (cloud !== null) {
+          // Only update if actually different (avoid needless re-renders)
+          const cloudStr = JSON.stringify(cloud);
+          const localStr = JSON.stringify(dataRef.current);
+          if (cloudStr !== localStr) {
+            setData(cloud);
+            try { localStorage.setItem(key, cloudStr); } catch {}
+          }
         }
       }
     }).catch(() => { setSyncError(true); }).finally(() => setSynced(true));
@@ -269,13 +367,11 @@ function useKV(key, def) {
 
   const save = (next) => {
     const value = typeof next === 'function' ? next(dataRef.current) : next;
+    dataRef.current = value; // escritas seguidas no mesmo tick partem do estado mais novo
     setData(value);
     try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
     savingRef.current = true;
-    KV.set(key, value).then(ok => {
-      if (ok) { dirtyRef.current = false; setSyncError(false); }
-      else { dirtyRef.current = true; setSyncError(true); }
-    }).finally(() => {
+    enqueueWrite().finally(() => {
       setTimeout(() => { savingRef.current = false; }, 1000);
     });
     return value;

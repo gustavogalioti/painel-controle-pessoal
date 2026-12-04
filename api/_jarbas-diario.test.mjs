@@ -1,3 +1,4 @@
+import { casHandler } from "./_kv-test-helper.mjs";
 import assert from "node:assert/strict";
 import { cmdAnotarDiario, cmdDesfazerDiario, cmdCorrigirDiario, isEligibleJarbasEntry } from "./jarbas.js";
 
@@ -15,6 +16,7 @@ function makeMockSql() {
   const store = new Map();
   const sql = (strings, ...values) => {
     const text = strings.join(" ");
+    const cas = casHandler(store)(text, values); if (cas) return Promise.resolve(cas);
     if (text.includes("SELECT value FROM sync_kv")) {
       const key = values[0];
       return Promise.resolve(store.has(key) ? [{ value: store.get(key) }] : []);

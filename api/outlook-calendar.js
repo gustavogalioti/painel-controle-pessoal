@@ -1,5 +1,6 @@
 export const config = { runtime: "edge" };
 import { neon } from "@neondatabase/serverless";
+import { databaseUrl } from "./_db-url.js";
 import { requireSession } from "./_auth-lib.js";
 
 // Sem Access-Control-Allow-Origin liberado: só o navegador do painel (mesma
@@ -61,7 +62,7 @@ export default async function handler(req) {
   }
 
   try {
-    const sql = neon(process.env.DATABASE_URL);
+    const sql = neon(databaseUrl());
     await ensureTable(sql);
     const { searchParams } = new URL(req.url);
     const action = searchParams.get("action");

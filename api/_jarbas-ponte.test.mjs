@@ -1,5 +1,6 @@
 // PAINEL-3: ponte painel -> Worker (barra de comando @jarbas) — cmdChat/cmdDesfazer.
 // Mesmo mock mínimo de `sql` dos outros testes de jarbas.js (api/_jarbas-diario.test.mjs).
+import { casHandler } from "./_kv-test-helper.mjs";
 import assert from "node:assert/strict";
 import { cmdChat, cmdDesfazer, buildCompanionStateFromMem } from "./jarbas.js";
 
@@ -7,6 +8,7 @@ function makeMockSql() {
   const store = new Map();
   const sql = (strings, ...values) => {
     const text = strings.join(" ");
+    const cas = casHandler(store)(text, values); if (cas) return Promise.resolve(cas);
     if (text.includes("SELECT value FROM sync_kv")) {
       const key = values[0];
       return Promise.resolve(store.has(key) ? [{ value: store.get(key) }] : []);

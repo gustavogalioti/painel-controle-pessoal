@@ -1,6 +1,8 @@
 export const config = { runtime: "edge" };
 import { neon } from "@neondatabase/serverless";
+import { databaseUrl } from "./_db-url.js";
 import { requireSession } from "./_auth-lib.js";
+import { fetchAllGoogleEvents } from "./_google-pages.js";
 
 // Sem Access-Control-Allow-Origin liberado: só o navegador do painel (mesma
 // origem) chama o handler HTTP abaixo. getValidToken/ensureTable continuam
@@ -61,7 +63,7 @@ export default async function handler(req) {
   }
 
   try {
-    const sql = neon(process.env.DATABASE_URL);
+    const sql = neon(databaseUrl());
     await ensureTable(sql);
     const { searchParams } = new URL(req.url);
     const action = searchParams.get("action");
@@ -88,14 +90,13 @@ export default async function handler(req) {
     if (req.method === "GET") {
       const timeMin = searchParams.get("timeMin") || new Date(Date.now() - 30 * 86400000).toISOString();
       const timeMax = searchParams.get("timeMax") || new Date(Date.now() + 180 * 86400000).toISOString();
-      const url = `${GCAL}?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime&maxResults=250`;
-      const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-      if (!r.ok) {
-        const detail = await r.text();
-        return new Response(JSON.stringify({ error: "google_api_error", status: r.status, detail }), { status: 502, headers: CORS });
+      // Todas as páginas (antes: só os 250 primeiros). Resultado incompleto vira erro — nunca lista parcial.
+      const url = `${GCAL}?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime`;
+      const all = await fetchAllGoogleEvents(url, token);
+      if (!all.ok) {
+        return new Response(JSON.stringify({ error: "google_api_error", status: all.status, detail: all.detail }), { status: 502, headers: CORS });
       }
-      const d = await r.json();
-      return new Response(JSON.stringify(d.items || []), { headers: CORS });
+      return new Response(JSON.stringify(all.items), { headers: CORS });
     }
 
     if (req.method === "POST") {

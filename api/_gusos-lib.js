@@ -1,4 +1,7 @@
 import { neon } from "@neondatabase/serverless";
+import { databaseUrl } from "./_db-url.js";
+import { kvReadTracked, kvWriteTracked } from "./_kv-cas.js";
+import { fetchAllGoogleEvents } from "./_google-pages.js";
 import { ensureTable as ensureGoogleAuthTable, getValidToken as getValidGoogleToken } from "./google-calendar.js";
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -52,21 +55,13 @@ export function ok(payload) {
 }
 
 export async function getKvList(sql, key) {
-  const rows = await sql`SELECT value FROM sync_kv WHERE key=${key}`;
-  if (!rows[0]) return [];
-  try {
-    const v = JSON.parse(rows[0].value);
-    return Array.isArray(v) ? v : [];
-  } catch {
-    return [];
-  }
+  const v = await kvReadTracked(sql, key);
+  return Array.isArray(v) ? v : [];
 }
 
+// Grava com verificação de versão: se o painel/Toqi/Jarbas gravou no meio, mescla em vez de sobrescrever.
 export async function setKvList(sql, key, list) {
-  const value = JSON.stringify(list);
-  const ts = nowISO();
-  await sql`INSERT INTO sync_kv (key, value, updated_at) VALUES (${key}, ${value}, ${ts})
-            ON CONFLICT (key) DO UPDATE SET value=${value}, updated_at=${ts}`;
+  await kvWriteTracked(sql, key, list);
 }
 
 async function logAudit(sql, entry) {
@@ -116,7 +111,7 @@ export function makeHandler(actionName, fn) {
     const params = (body && typeof body === "object" && body.params) || body || {};
 
     try {
-      const sql = neon(process.env.DATABASE_URL);
+      const sql = neon(databaseUrl());
       const result = await fn(sql, params);
       if (result.fieldError) {
         await logAudit(sql, { action: actionName, params, result: "error", error: result.fieldError });
@@ -132,7 +127,7 @@ export function makeHandler(actionName, fn) {
       return ok({ action: actionName, ...rest, ...(rest.item ? { deduplicated: !!rest.deduplicated } : {}) });
     } catch (e) {
       try {
-        const sql = neon(process.env.DATABASE_URL);
+        const sql = neon(databaseUrl());
         await logAudit(sql, { action: actionName, params, result: "error", error: "internal_error" });
       } catch {}
       return err(500, "internal_error");
@@ -306,16 +301,15 @@ async function fetchLiveGoogleEvents(sql) {
   if (!token) return { connected: false, events: [] };
   const timeMin = new Date(Date.now() - 60 * 86400000).toISOString();
   const timeMax = new Date(Date.now() + 365 * 86400000).toISOString();
-  const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime&maxResults=250`;
-  const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  if (!r.ok) return { connected: true, events: [] };
-  const d = await r.json();
-  return { connected: true, events: (d.items || []).map(fromGoogleEvent) };
+  const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime`;
+  const all = await fetchAllGoogleEvents(url, token);
+  if (!all.ok) return { connected: true, events: [], incomplete: true };
+  return { connected: true, events: all.items.map(fromGoogleEvent) };
 }
 
 export async function lerAgenda(sql, params = {}) {
   const localEvents = await getKvList(sql, "events_v1");
-  const { connected, events: googleEvents } = await fetchLiveGoogleEvents(sql);
+  const { connected, events: googleEvents, incomplete } = await fetchLiveGoogleEvents(sql);
 
   const linkedGoogleIds = new Set(localEvents.filter(e => e.googleId).map(e => e.googleId));
   const deduped = googleEvents.filter(g => !linkedGoogleIds.has(g.googleId));
@@ -331,7 +325,7 @@ export async function lerAgenda(sql, params = {}) {
     all = all.filter(e => normalize(e.title).includes(nq));
   }
   all.sort((a, b) => new Date(a.date + "T" + (a.time || "00:00")) - new Date(b.date + "T" + (b.time || "00:00")));
-  return { items: all, count: all.length, googleConnected: connected };
+  return { items: all, count: all.length, googleConnected: connected, ...(incomplete ? { googleIncomplete: true } : {}) };
 }
 
 export async function criarEvento(sql, params = {}) {
@@ -351,10 +345,11 @@ export async function criarEvento(sql, params = {}) {
   if (dup) return { item: dup, deduplicated: true };
 
   let googleId = null;
-  const { connected } = await fetchLiveGoogleEvents(sql);
-  if (connected) {
+  await ensureGoogleAuthTable(sql);
+  const token0 = await getValidGoogleToken(sql); // só precisa saber se está conectado (não lista eventos)
+  if (token0) {
     try {
-      const token = await getValidGoogleToken(sql);
+      const token = token0;
       const gBody = toGoogleEvent({ title, date, time, local, notes });
       const r = await fetch("https://www.googleapis.com/calendar/v3/calendars/primary/events", {
         method: "POST",

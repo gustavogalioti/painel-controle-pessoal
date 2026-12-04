@@ -1,8 +1,10 @@
 export const config = { runtime: "edge" };
 import { neon } from "@neondatabase/serverless";
+import { databaseUrl } from "./_db-url.js";
 import { getValidToken } from "./google-calendar.js";
 import { getValidToken as getOutlookToken } from "./outlook-calendar.js";
 import { requireSession, getClientIp } from "./_auth-lib.js";
+import { kvReadTracked, kvWriteTracked } from "./_kv-cas.js";
 
 // ─────────────────────────────────────────────────────────────────────────
 // JARBAS — ponte entre o companheiro de voz (Jarbas, repo separado) e os
@@ -108,32 +110,25 @@ async function getOutlookEventosDia(sql, dateStr) {
   return contas.flat();
 }
 
+// Leitura/gravação com verificação de versão (ver _kv-cas.js): se o painel/Toqi/ChatGPT gravar
+// no meio de um comando, o resultado é mesclado em vez de sobrescrito.
 async function getKvList(sql, key) {
-  const rows = await sql`SELECT value FROM sync_kv WHERE key=${key}`;
-  if (!rows[0]) return [];
-  try { const v = JSON.parse(rows[0].value); return Array.isArray(v) ? v : []; } catch { return []; }
+  const v = await kvReadTracked(sql, key);
+  return Array.isArray(v) ? v : [];
 }
 
 async function setKvList(sql, key, list) {
-  const value = JSON.stringify(list);
-  const ts = new Date().toISOString();
-  await sql`INSERT INTO sync_kv (key, value, updated_at) VALUES (${key}, ${value}, ${ts})
-            ON CONFLICT (key) DO UPDATE SET value=${value}, updated_at=${ts}`;
+  await kvWriteTracked(sql, key, list);
 }
 
 // Igual getKvList/setKvList, mas pra um valor JSON qualquer (não necessariamente array) —
 // usado pra guardar a memória inteira do Jarbas (mem.knowledge/timeline/routines/location).
 async function getKvJson(sql, key) {
-  const rows = await sql`SELECT value FROM sync_kv WHERE key=${key}`;
-  if (!rows[0]) return null;
-  try { return JSON.parse(rows[0].value); } catch { return null; }
+  return kvReadTracked(sql, key);
 }
 
 async function setKvJson(sql, key, obj) {
-  const value = JSON.stringify(obj);
-  const ts = new Date().toISOString();
-  await sql`INSERT INTO sync_kv (key, value, updated_at) VALUES (${key}, ${value}, ${ts})
-            ON CONFLICT (key) DO UPDATE SET value=${value}, updated_at=${ts}`;
+  await kvWriteTracked(sql, key, obj);
 }
 
 const JARBAS_MEMORY_KEY = "jarbas_memory_v1";
@@ -1457,7 +1452,7 @@ export default async function handler(req) {
   }
 
   try {
-    const sql = neon(process.env.DATABASE_URL);
+    const sql = neon(databaseUrl());
 
     if (req.method === "GET" && searchParams.get("action") === "snapshot") {
       const texto = await getSnapshotText(sql, searchParams.get("dia") || "");

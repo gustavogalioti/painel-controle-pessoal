@@ -1,4 +1,5 @@
 export const config = { runtime: "edge" };
+import { databaseUrl } from "./_db-url.js";
 import {
   CORS, err, ok, requireAuth,
   lerTarefas, criarTarefa, lerIdeias, criarIdeia, lerDiario, anotarDiario,
@@ -45,7 +46,7 @@ export default async function handler(req) {
 
   try {
     const { neon } = await import("@neondatabase/serverless");
-    const sql = neon(process.env.DATABASE_URL);
+    const sql = neon(databaseUrl());
     const result = await fn(sql, params);
     if (result.fieldError) return err(400, result.fieldError);
     if (result.items !== undefined) return ok({ action, count: result.count, items: result.items });

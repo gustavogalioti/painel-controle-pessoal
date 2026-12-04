@@ -24,6 +24,23 @@ function makeMockSql() {
         .map(([key, v]) => ({ key, value: v.value }));
       return Promise.resolve(rows.slice(0, 20));
     }
+    // leitura com versão / gravação condicional (api/_kv-cas.js): versão = contador de escrita da chave
+    if (text.includes("SELECT value, updated_at FROM sync_kv")) {
+      const key = values[0];
+      return Promise.resolve(store.has(key) ? [{ value: store.get(key).value, updated_at: String(store.get(key).seq) }] : []);
+    }
+    if (text.includes("INSERT INTO sync_kv") && text.includes("DO NOTHING")) {
+      const [key, value] = values;
+      if (store.has(key)) return Promise.resolve([]);
+      store.set(key, { value, seq: seq++ });
+      return Promise.resolve([{ key }]);
+    }
+    if (text.includes("UPDATE sync_kv") && text.includes("AND updated_at=")) {
+      const [value, , key, base] = values;
+      if (!store.has(key) || String(store.get(key).seq) !== base) return Promise.resolve([]);
+      store.set(key, { value, seq: seq++ });
+      return Promise.resolve([{ key }]);
+    }
     if (text.includes("SELECT value FROM sync_kv")) {
       const key = values[0];
       return Promise.resolve(store.has(key) ? [{ value: store.get(key).value }] : []);
