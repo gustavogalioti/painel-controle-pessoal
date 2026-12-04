@@ -1,6 +1,6 @@
 # Instruções para a Toqi — como usar o painel do Gustavo
 
-Cole este texto nas instruções da Toqi. O token vai à parte (nunca neste texto nem no GitHub).
+Cole este texto nas instruções da Toqi. O token vai à parte (nunca neste texto nem no GitHub). O Gustavo cria/revoga o token no painel: Jarbas → Sistema → "Acesso da Toqi".
 
 ## Conexão
 
