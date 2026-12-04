@@ -7665,6 +7665,320 @@ function TempoCard({ onClick }) {
   );
 }
 
+// ─── C2LZ — ambiente à parte: tiles de link, subpáginas e arquivos na nuvem ────
+// Dados: useKV("c2lz_nodes_v1") = [{id,parentId|null,kind:"link"|"folder"|"file",title,tags[],icon,color,
+//   url?, fileName?,fileSize?,fileType?,chunks?, created}]. O conteúdo dos arquivos fica em partes
+// (data URL fatiado) nas chaves "c2lz_file_<id>_<n>" para passar do limite de corpo da API.
+const C2LZ_CHUNK = 2000000;            // caracteres por parte
+const C2LZ_MAX_BYTES = 25*1024*1024;   // 25 MB por arquivo
+const C2LZ_ACCEPT = ".pdf,.doc,.docx,.txt,.md,.ppt,.pptx,.xls,.xlsx,.csv";
+const C2LZ_ICONS = ["link","folder","monitor","trend","book","card","calendar","list","terminal","image","heart","bulb","play","bell"];
+const C2LZ_EXT_COLOR = { pdf:"#b91c1c", doc:"#1d4ed8", docx:"#1d4ed8", ppt:"#c2410c", pptx:"#c2410c", xls:"#15803d", xlsx:"#15803d", csv:"#15803d", txt:"#475569", md:"#6d28d9" };
+const c2lzFileKey = (id,i) => `c2lz_file_${id}_${i}`;
+const c2lzSize = b => b<1024 ? `${b} B` : b<1048576 ? `${Math.round(b/1024)} KB` : `${(b/1048576).toFixed(1)} MB`;
+const c2lzExt = n => (String(n||"").split(".").pop()||"").toLowerCase();
+const c2lzNorm = s => String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"");
+const c2lzParseTags = s => [...new Set(String(s||"").split(",").map(t=>t.trim()).filter(Boolean))];
+
+function C2LZNodeModal({ node, folders, allTags, parentId, onSave, onClose }) {
+  const editing = !!node;
+  const [kind, setKind] = useState(node?.kind || "link");
+  const [title, setTitle] = useState(node?.title || "");
+  const [url, setUrl] = useState(node?.url || "");
+  const [tags, setTags] = useState((node?.tags||[]).join(", "));
+  const [icon, setIcon] = useState(node?.icon || "link");
+  const [parent, setParent] = useState(node ? (node.parentId||"") : (parentId||""));
+  const [file, setFile] = useState(null);
+  const [err, setErr] = useState("");
+  const fileRef = useRef(null);
+
+  const pickFile = e => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    if (f.size > C2LZ_MAX_BYTES) { setErr(`Arquivo de ${c2lzSize(f.size)} — o limite é ${c2lzSize(C2LZ_MAX_BYTES)}.`); e.target.value=""; return; }
+    setErr(""); setFile(f);
+    if (!title.trim()) setTitle(f.name.replace(/\.[^.]+$/,""));
+  };
+  const save = () => {
+    if (!title.trim()) { setErr("Dê um título."); return; }
+    if (kind==="link" && !url.trim()) { setErr("Informe o link."); return; }
+    if (kind==="file" && !editing && !file) { setErr("Escolha um arquivo."); return; }
+    let finalUrl = url.trim();
+    if (kind==="link" && !/^https?:\/\//i.test(finalUrl)) finalUrl = "https://"+finalUrl;
+    onSave({ kind, title:title.trim(), url:finalUrl, tags:c2lzParseTags(tags), icon, parentId:parent||null, file });
+  };
+  const addTag = t => { const cur = c2lzParseTags(tags); if (!cur.includes(t)) setTags([...cur,t].join(", ")); };
+  const lbl = {fontSize:12,color:"var(--text-3)",display:"block",marginBottom:6};
+
+  return (
+    <Modal title={editing ? "Editar tile" : "Novo tile C2LZ"} onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+        {!editing && (
+          <div style={{display:"flex",gap:8}}>
+            {[["link","🔗 Link"],["folder","📂 Página"],["file","📎 Arquivo"]].map(([k,l])=>(
+              <button key={k} onClick={()=>{setKind(k); if(k==="folder"&&icon==="link") setIcon("folder"); if(k==="link"&&icon==="folder") setIcon("link");}}
+                style={{flex:1,padding:"10px 6px",borderRadius:10,border:`1px solid ${kind===k?"var(--accent)":"var(--border)"}`,
+                  background:kind===k?"var(--accent)":"var(--bg-input)",color:kind===k?"#fff":"var(--text-2)",fontWeight:700,fontSize:13,cursor:"pointer"}}>{l}</button>
+            ))}
+          </div>
+        )}
+        <div>
+          <label style={lbl}>Título</label>
+          <input style={inp} value={title} onChange={e=>setTitle(e.target.value)} placeholder={kind==="file"?"Nome do arquivo":kind==="folder"?"Ex: Clientes":"Ex: Meu Site"}/>
+        </div>
+        {kind==="link" && (
+          <div>
+            <label style={lbl}>Link</label>
+            <input style={inp} value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://..."/>
+          </div>
+        )}
+        {kind==="file" && !editing && (
+          <div>
+            <label style={lbl}>Arquivo (Word, TXT, PowerPoint, MD, PDF, Excel — até {c2lzSize(C2LZ_MAX_BYTES)})</label>
+            <input ref={fileRef} type="file" accept={C2LZ_ACCEPT} onChange={pickFile} style={{display:"none"}}/>
+            <button onClick={()=>fileRef.current&&fileRef.current.click()} style={{...inp,textAlign:"left",cursor:"pointer"}}>
+              {file ? `📎 ${file.name} (${c2lzSize(file.size)})` : "Escolher arquivo..."}
+            </button>
+          </div>
+        )}
+        {kind!=="file" && (
+          <div>
+            <label style={lbl}>Emblema</label>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:8}}>
+              {C2LZ_ICONS.map(ic=>(
+                <button key={ic} onClick={()=>setIcon(ic)}
+                  style={{aspectRatio:"1/1",borderRadius:10,background:icon===ic?"var(--accent)":"var(--bg-input)",border:"none",cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>
+                  <Icon path={I[ic]} size={18} color={icon===ic?"#fff":"var(--text-2)"}/>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div>
+          <label style={lbl}>Tags (separadas por vírgula)</label>
+          <input style={inp} value={tags} onChange={e=>setTags(e.target.value)} placeholder="Ex: cliente, contrato, modelo"/>
+          {allTags.length>0 && (
+            <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:8}}>
+              {allTags.slice(0,12).map(t=>(
+                <button key={t} onClick={()=>addTag(t)} style={{padding:"3px 10px",borderRadius:12,border:"1px solid var(--border)",background:"var(--bg-input)",color:"var(--text-2)",fontSize:11,cursor:"pointer"}}>+ {t}</button>
+              ))}
+            </div>
+          )}
+        </div>
+        {(editing || folders.length>0) && (
+          <div>
+            <label style={lbl}>Local</label>
+            <select style={inp} value={parent} onChange={e=>setParent(e.target.value)}>
+              <option value="">C2LZ (início)</option>
+              {folders.map(f=><option key={f.id} value={f.id}>{f.path}</option>)}
+            </select>
+          </div>
+        )}
+        {err && <div style={{fontSize:12,color:"var(--red,#dc2626)"}}>{err}</div>}
+        <button onClick={save} style={btn()}>{editing?"Salvar":"Adicionar"}</button>
+      </div>
+    </Modal>
+  );
+}
+
+function C2LZPage() {
+  const [nodes, setNodes, synced] = useKV("c2lz_nodes_v1", []);
+  const list = Array.isArray(nodes) ? nodes : [];
+  const [folderId, setFolderId] = useState(null);
+  const [q, setQ] = useState("");
+  const [tagF, setTagF] = useState(null);
+  const [modal, setModal] = useState(null); // {node?}
+  const [busy, setBusy] = useState(null);   // texto de progresso
+  const [dlId, setDlId] = useState(null);
+
+  const byId = useMemo(()=>Object.fromEntries(list.map(n=>[n.id,n])),[list]);
+  const pathOf = id => { const out=[]; let cur=byId[id]; let g=0; while(cur && g++<50){ out.unshift(cur); cur=cur.parentId?byId[cur.parentId]:null; } return out; };
+  const crumbs = folderId ? pathOf(folderId) : [];
+  const folderOptions = (excludeId) => {
+    const bad = new Set(); if (excludeId) { const walk = id=>{ bad.add(id); list.filter(n=>n.parentId===id).forEach(c=>walk(c.id)); }; walk(excludeId); }
+    return list.filter(n=>n.kind==="folder" && !bad.has(n.id)).map(f=>({ id:f.id, path:pathOf(f.id).map(x=>x.title).join(" › ") }));
+  };
+  const allTags = useMemo(()=>{ const m={}; list.forEach(n=>(n.tags||[]).forEach(t=>{m[t]=(m[t]||0)+1;})); return Object.entries(m).sort((a,b)=>b[1]-a[1]).map(([t])=>t); },[list]);
+
+  const searching = !!(q.trim() || tagF);
+  const order = {folder:0, link:1, file:2};
+  const visible = (searching
+    ? list.filter(n=>{
+        if (tagF && !(n.tags||[]).includes(tagF)) return false;
+        if (!q.trim()) return true;
+        const hay = c2lzNorm([n.title,n.url,n.fileName,(n.tags||[]).join(" ")].join(" "));
+        return q.trim().split(/\s+/).every(w=>hay.includes(c2lzNorm(w)));
+      })
+    : list.filter(n=>(n.parentId||null)===folderId)
+  ).sort((a,b)=>(order[a.kind]-order[b.kind]) || ((a.created||0)-(b.created||0)));
+
+  const uploadFile = async (id, f) => {
+    const dataUrl = await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(f); });
+    const total = Math.ceil(dataUrl.length / C2LZ_CHUNK);
+    for (let i=0;i<total;i++) {
+      setBusy(`Enviando ${f.name} (${i+1}/${total})...`);
+      const ok = await KV.set(c2lzFileKey(id,i), dataUrl.slice(i*C2LZ_CHUNK,(i+1)*C2LZ_CHUNK));
+      if (!ok) { for (let j=0;j<=i;j++) KV.del(c2lzFileKey(id,j)); throw new Error("falha no envio"); }
+    }
+    return total;
+  };
+
+  const handleSave = async (d) => {
+    const m = modal; setModal(null);
+    if (m && m.node) {
+      setNodes(prev=>(Array.isArray(prev)?prev:[]).map(n=>n.id===m.node.id ? { ...n, title:d.title, tags:d.tags, parentId:d.parentId,
+        ...(n.kind==="link" ? {url:d.url, icon:d.icon} : n.kind==="folder" ? {icon:d.icon} : {}) } : n));
+      return;
+    }
+    const id = "c2_"+Date.now();
+    const base = { id, parentId:d.parentId, kind:d.kind, title:d.title, tags:d.tags, created:Date.now() };
+    try {
+      let node;
+      if (d.kind==="file") {
+        const chunks = await uploadFile(id, d.file);
+        node = { ...base, icon:"doc", fileName:d.file.name, fileSize:d.file.size, fileType:d.file.type, chunks };
+      } else {
+        node = { ...base, icon:d.icon, color:nextTileColor(list.length), ...(d.kind==="link"?{url:d.url}:{}) };
+      }
+      setNodes(prev=>[...(Array.isArray(prev)?prev:[]), node]);
+    } catch { alert("Não foi possível enviar o arquivo. Tente novamente."); }
+    setBusy(null);
+  };
+
+  const removeNode = (n) => {
+    const ids = []; const walk = id=>{ ids.push(id); list.filter(x=>x.parentId===id).forEach(c=>walk(c.id)); }; walk(n.id);
+    const extra = ids.length-1;
+    if (!confirm(n.kind==="folder" ? `Apagar a página "${n.title}"${extra?` e os ${extra} itens dentro dela`:""}?` : `Apagar "${n.title}"?`)) return;
+    ids.forEach(id=>{ const x=byId[id]; if (x && x.kind==="file") for (let i=0;i<(x.chunks||1);i++) KV.del(c2lzFileKey(id,i)); });
+    setNodes(prev=>(Array.isArray(prev)?prev:[]).filter(x=>!ids.includes(x.id)));
+  };
+
+  const download = async (n) => {
+    setDlId(n.id);
+    try {
+      let data = "";
+      for (let i=0;i<(n.chunks||1);i++) {
+        const part = await KV.getStrict(c2lzFileKey(n.id,i));
+        if (!part) throw new Error("parte ausente");
+        data += part;
+      }
+      const blob = await (await fetch(data)).blob();
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href=href; a.download=n.fileName||n.title; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(href), 10000);
+    } catch { alert("Arquivo não encontrado ou falha ao baixar."); }
+    setDlId(null);
+  };
+
+  const open = (n) => {
+    if (n.kind==="folder") { setFolderId(n.id); setQ(""); setTagF(null); }
+    else if (n.kind==="link") window.open(n.url,"_blank","noopener,noreferrer");
+    else download(n);
+  };
+
+  const smallBtn = {width:22,height:22,borderRadius:"50%",background:"rgba(0,0,0,0.35)",border:"1px solid rgba(255,255,255,0.45)",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"};
+  const subOf = n => n.kind==="folder" ? `${list.filter(x=>x.parentId===n.id).length} itens`
+    : n.kind==="file" ? `${c2lzExt(n.fileName).toUpperCase()} · ${c2lzSize(n.fileSize||0)}`
+    : (()=>{ try { return new URL(n.url).hostname.replace(/^www\./,""); } catch { return n.url; } })();
+
+  return (
+    <div style={{padding:"4px 0"}}>
+      {/* barra: breadcrumb + busca */}
+      <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginBottom:14}}>
+        <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap",flex:"1 1 240px",fontSize:14,fontWeight:700}}>
+          {folderId && (
+            <button onClick={()=>setFolderId(crumbs.length>1?crumbs[crumbs.length-2].id:null)} title="Voltar"
+              style={{background:"var(--bg-card)",border:"1px solid var(--border)",borderRadius:8,padding:"4px 8px",cursor:"pointer",color:"var(--text-2)",display:"flex"}}>
+              <Icon path={I.back} size={14}/>
+            </button>
+          )}
+          <button onClick={()=>{setFolderId(null);setQ("");setTagF(null);}} style={{background:"none",border:"none",cursor:"pointer",color:folderId?"var(--accent)":"var(--text-1)",fontWeight:800,fontSize:14,padding:0}}>🏢 C2LZ</button>
+          {crumbs.map((c,i)=>(
+            <span key={c.id} style={{display:"flex",alignItems:"center",gap:6}}>
+              <span style={{color:"var(--text-3)"}}>›</span>
+              <button onClick={()=>setFolderId(c.id)} style={{background:"none",border:"none",cursor:"pointer",color:i===crumbs.length-1?"var(--text-1)":"var(--accent)",fontWeight:700,fontSize:14,padding:0}}>{c.title}</button>
+            </span>
+          ))}
+        </div>
+        <div style={{position:"relative",flex:"1 1 220px",maxWidth:360}}>
+          <span style={{position:"absolute",left:12,top:"50%",transform:"translateY(-50%)",display:"flex"}}><Icon path={I.search} size={15} color="var(--text-3)"/></span>
+          <input style={{...inp,paddingLeft:36}} placeholder="Buscar em tudo (título, tag, arquivo)..." value={q} onChange={e=>setQ(e.target.value)}/>
+        </div>
+        <span style={{fontSize:10,color:synced?"var(--green)":"var(--text-3)"}}>{synced?"☁ sync":"syncing..."}</span>
+        <button onClick={()=>setModal({})} style={{...btn(),display:"flex",alignItems:"center",gap:6}}><Icon path={I.plus} size={14}/> Novo</button>
+      </div>
+
+      {/* tags */}
+      {allTags.length>0 && (
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:16}}>
+          {allTags.map(t=>(
+            <button key={t} onClick={()=>setTagF(tagF===t?null:t)}
+              style={{padding:"4px 12px",borderRadius:14,border:`1px solid ${tagF===t?"var(--accent)":"var(--border)"}`,
+                background:tagF===t?"var(--accent)":"var(--bg-card)",color:tagF===t?"#fff":"var(--text-2)",fontSize:12,fontWeight:600,cursor:"pointer"}}>
+              # {t}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {busy && <div style={{fontSize:13,color:"var(--accent)",marginBottom:12,fontWeight:700}}>⏳ {busy}</div>}
+      {searching && <div style={{fontSize:12,color:"var(--text-3)",marginBottom:10}}>{visible.length} resultado(s){tagF?` com a tag #${tagF}`:""} em todo o C2LZ</div>}
+
+      <div className="project-grid">
+        {visible.map(n=>{
+          const ext = c2lzExt(n.fileName);
+          const color = n.kind==="file" ? (C2LZ_EXT_COLOR[ext]||"#334155") : (n.color||"#1a3a5c");
+          return (
+            <div key={n.id} onClick={()=>open(n)} style={{...homeCardStyle(color), minHeight:150, alignItems:"center", justifyContent:"center", textAlign:"center", cursor:"pointer"}}>
+              <div style={{position:"absolute",top:10,right:10,display:"flex",gap:6,zIndex:5}}>
+                <button title="Editar" onClick={e=>{e.stopPropagation();setModal({node:n});}} style={smallBtn}><Icon path={I.edit} size={11} color="#fff"/></button>
+                <button title="Apagar" onClick={e=>{e.stopPropagation();removeNode(n);}} style={smallBtn}><Icon path={I.x} size={11} color="#fff"/></button>
+              </div>
+              <Icon path={I[n.kind==="file"?"doc":(n.icon||"link")]} size={32} color="rgba(255,255,255,0.9)"/>
+              <div style={{fontWeight:800,fontSize:14,marginTop:12,wordBreak:"break-word"}}>{n.title}</div>
+              <div style={{fontSize:11,color:"rgba(255,255,255,0.7)",marginTop:2}}>
+                {dlId===n.id ? "⏳ baixando..." : n.kind==="file" ? `⬇ ${subOf(n)}` : subOf(n)}
+              </div>
+              {(n.tags||[]).length>0 && (
+                <div style={{display:"flex",gap:4,flexWrap:"wrap",justifyContent:"center",marginTop:8}}>
+                  {n.tags.slice(0,3).map(t=><span key={t} style={{fontSize:10,background:"rgba(255,255,255,0.18)",borderRadius:10,padding:"1px 8px"}}>#{t}</span>)}
+                </div>
+              )}
+              {searching && n.parentId && <div style={{fontSize:10,color:"rgba(255,255,255,0.55)",marginTop:6}}>{pathOf(n.parentId).map(x=>x.title).join(" › ")}</div>}
+            </div>
+          );
+        })}
+        {!searching && (
+          <div onClick={()=>setModal({})}
+            style={{minHeight:150,borderRadius:20,background:"transparent",border:"2px dashed var(--border-2)",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}}>
+            <Icon path={I.plus} size={28} color="var(--text-3)"/>
+          </div>
+        )}
+      </div>
+      {searching && visible.length===0 && <div style={{textAlign:"center",padding:"40px 0",color:"var(--text-3)",fontSize:14}}>Nada encontrado.</div>}
+
+      {modal && (
+        <C2LZNodeModal key={modal.node?modal.node.id:"new"} node={modal.node} allTags={allTags}
+          folders={folderOptions(modal.node?modal.node.id:null)} parentId={folderId}
+          onSave={handleSave} onClose={()=>setModal(null)}/>
+      )}
+    </div>
+  );
+}
+
+function C2LZCard({ onClick }) {
+  const [nodes] = useKV("c2lz_nodes_v1", []);
+  const arr = Array.isArray(nodes) ? nodes : [];
+  const files = arr.filter(n=>n.kind==="file").length;
+  return (
+    <div onClick={onClick} style={{...homeCardStyle("#0f2b46"), height:"100%"}}>
+      <CardHeader icon="folder" label="C2LZ"/>
+      <div style={{display:"flex",justifyContent:"center",margin:"6px 0 18px"}}><Icon path={I.folder} size={40} color="rgba(255,255,255,0.85)"/></div>
+      <div style={{fontSize:36,fontWeight:800,lineHeight:1}}>{arr.length}</div>
+      <div style={{fontSize:12,color:"rgba(255,255,255,0.8)",marginTop:4}}>itens · {files} arquivo{files===1?"":"s"}</div>
+    </div>
+  );
+}
+
 const DASH_CARD_DEFS = [
   { id:"diario",     nav:"diary",     defC:1, defR:2 },
   { id:"tarefas",    nav:"tasks",     defC:1, defR:1 },
@@ -7679,6 +7993,7 @@ const DASH_CARD_DEFS = [
   ...(PEDRO_ATIVO ? [{ id:"pedro", nav:"pedro", defC:1, defR:1 }] : []), // tile só com o Pedro ativo
   { id:"panorama",   nav:null, href:PANORAMA_URL, defC:1, defR:1 },
   { id:"tp450",      nav:null, href:"/tanca-print-tp450.html", open:"tp450", defC:1, defR:1 },
+  { id:"c2lz",       nav:"c2lz",      defC:1, defR:1 },
 ];
 const DASH_DEFAULT_ORDER = DASH_CARD_DEFS.map(c=>c.id);
 const DASH_SIZE_CYCLE = [{c:1,r:1},{c:2,r:1},{c:1,r:2},{c:2,r:2}];
@@ -7707,7 +8022,7 @@ const DASH_COMPONENTS = {
   diario: DiarioCard, tarefas: TarefasCard, rascunhos: RascunhosCard,
   listas: ListasCard, documentos: DocumentosCard, agenda: AgendaCard, contas: ContasCard,
   tempo: TempoCard,
-  jarbas: JarbasCard, saude: SaudeCard, pedro: PedroCard, panorama: PanoramaCard, tp450: TP450Card,
+  jarbas: JarbasCard, saude: SaudeCard, pedro: PedroCard, panorama: PanoramaCard, tp450: TP450Card, c2lz: C2LZCard,
 };
 
 const DESKTOP_BREAKPOINT = 1200; // matches the .dash-grid CSS breakpoint
@@ -8430,6 +8745,7 @@ const PAGE_META = {
   letreiro:     {label:"Letreiro",             emoji:"📺"},
   dj:           {label:"DJ Mix",               emoji:"🎧"},
   saude:        {label:"Saúde",                emoji:"❤️"},
+  c2lz:         {label:"C2LZ",                 emoji:"🏢"},
 };
 
 // ─── BAT PAGE ─────────────────────────────────────────────────────────────────
@@ -9671,6 +9987,7 @@ function AppContent() {
       case "diary":      return <DiaryPage/>;
       case "tasks":      return <TasksPage/>;
       case "docs":       return <DocsPage/>;
+      case "c2lz":       return <C2LZPage/>;
       case "rascunhos":  return <RascunhosPage/>;
       case "bills":      return <BillsPage/>;
       case "events":     return <AgendaPage/>;
