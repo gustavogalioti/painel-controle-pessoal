@@ -7579,6 +7579,18 @@ function CardHeader({ icon, label }) {
     </div>
   );
 }
+// Mede o espaço útil do tile para adaptar o conteúdo (1x1 mostra menos que 2x2)
+function useCardBox() {
+  const ref = useRef(null);
+  const [box, setBox] = useState({ w: 999, h: 999 });
+  useEffect(() => {
+    const el = ref.current; if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setBox({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(el); return () => ro.disconnect();
+  }, []);
+  return [ref, box];
+}
+
 function CardFooter({ children }) {
   return (
     <div style={{marginTop:"auto",paddingTop:12,borderTop:"1px solid rgba(255,255,255,0.18)",
@@ -7595,8 +7607,7 @@ function DiarioCard({ onClick }) {
   return (
     <div onClick={onClick} style={{...homeCardStyle("var(--tile-diary)"), height:"100%"}}>
       <CardHeader icon="book" label="Diário"/>
-      <div style={{display:"flex",justifyContent:"center",margin:"6px 0 18px"}}><Icon path={I.book} size={46} color="rgba(255,255,255,0.85)"/></div>
-      <div style={{fontWeight:800,fontSize:16,marginBottom:8}}>Momento de foco</div>
+      <div style={{fontWeight:800,fontSize:19,marginBottom:8,marginTop:6,lineHeight:1.2}}>Momento de foco</div>
       <div style={{fontSize:12.5,lineHeight:1.6,color:"rgba(255,255,255,0.85)"}}>
         Comece o dia registrando ideias, aprendizados e prioridades. Pequenos passos constroem grandes resultados.
       </div>
@@ -7627,31 +7638,33 @@ function TarefasCard({ onClick }) {
   const nowTasks = tasks.filter(t=>getStatus(t)==="now");
   const todayCount = tasks.filter(t=>getStatus(t)==="today").length;
   const doingCount = tasks.filter(t=>getStatus(t)==="doing").length;
+  const todoCount = tasks.filter(t=>getStatus(t)==="todo").length;
+  const [boxRef, box] = useCardBox();
+  const rows = Math.max(1, Math.min(3, Math.floor((box.h - 92) / 41)));
+  const narrow = box.w < 200;
   return (
-    <div onClick={onClick} style={{...homeCardStyle("#7c3aed"), height:"100%"}}>
-      <CardHeader icon="checkSq" label="Tarefas"/>
+    <div ref={boxRef} onClick={onClick} style={{...homeCardStyle("#7c3aed"), height:"100%"}}>
+      <CardHeader icon="checkSq" label={narrow ? "Tarefas" : "Tarefas · Para agora"}/>
       {nowTasks.length>0 ? (
-        <div style={{marginBottom:"auto"}}>
-          <div style={{fontSize:10,fontWeight:800,color:"rgba(255,255,255,0.7)",letterSpacing:0.6,marginBottom:6}}>🔥 PARA AGORA</div>
-          <div style={{display:"flex",flexDirection:"column",gap:6}}>
-            {nowTasks.slice(0,3).map(t=>(
-              <div key={t.id} style={{fontSize:12,color:"#fff",lineHeight:1.35,
-                display:"-webkit-box",WebkitLineClamp:1,WebkitBoxOrient:"vertical",overflow:"hidden"}}>
-                • {t.text}
-              </div>
-            ))}
-            {nowTasks.length>3 && (
-              <div style={{fontSize:10.5,color:"rgba(255,255,255,0.65)"}}>+{nowTasks.length-3} outra{nowTasks.length-3===1?"":"s"}</div>
-            )}
-          </div>
+        <div style={{display:"flex",flexDirection:"column",gap:7}}>
+          {nowTasks.slice(0,rows).map(t=>(
+            <div key={t.id} style={{display:"flex",alignItems:"center",gap:9,fontSize:13,fontWeight:600,background:"rgba(255,255,255,0.12)",borderRadius:10,padding:"8px 10px"}}>
+              <i style={{width:8,height:8,borderRadius:"50%",background:"#ffd37a",flex:"none"}}/>
+              <span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.text}</span>
+            </div>
+          ))}
+          {nowTasks.length>rows && rows>1 && <div style={{fontSize:11,color:"rgba(255,255,255,0.7)",paddingLeft:4}}>+{nowTasks.length-rows} outra{nowTasks.length-rows===1?"":"s"}</div>}
         </div>
       ) : (
-        <div style={{display:"flex",justifyContent:"center",margin:"6px 0 18px"}}><Icon path={I.checkSq} size={40} color="rgba(255,255,255,0.85)"/></div>
+        <div style={{fontSize:13,color:"rgba(255,255,255,0.75)"}}>Nada em “Para agora”.</div>
       )}
-      <div style={{marginTop:nowTasks.length>0?12:0}}>
-        <div style={{fontSize:nowTasks.length>0?22:36,fontWeight:800,lineHeight:1}}>{todayCount}</div>
-        <div style={{fontSize:12,color:"rgba(255,255,255,0.8)",marginTop:4}}>hoje</div>
-        <div style={{fontSize:11,color:"rgba(255,255,255,0.65)",marginTop:2}}>{doingCount} em andamento</div>
+      <div style={{display:"flex",gap:8,marginTop:"auto"}}>
+        {[[todayCount,"hoje"],[doingCount,narrow?"andam.":"em andamento"],[todoCount,narrow?"pend.":"pendentes"]].map(([n,l])=>(
+          <div key={l} style={{flex:1,background:"rgba(255,255,255,0.12)",borderRadius:10,padding:"8px 9px"}}>
+            <div style={{fontSize:20,fontWeight:800,lineHeight:1.1}}>{n}</div>
+            <div style={{fontSize:10,color:"rgba(255,255,255,0.8)"}}>{l}</div>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -7663,10 +7676,9 @@ function RascunhosCard({ onClick }) {
   return (
     <div onClick={onClick} style={{...homeCardStyle("#0a3a3a"), height:"100%"}}>
       <CardHeader icon="bulb" label="Rascunho, Imagens & Ideias"/>
-      <div style={{display:"flex",justifyContent:"center",margin:"6px 0 18px"}}><Icon path={I.bulb} size={40} color="rgba(255,255,255,0.85)"/></div>
-      <div style={{display:"flex",gap:24,marginTop:"auto"}}>
-        <div><div style={{fontSize:22,fontWeight:800}}>{items.length-withImg.length}</div><div style={{fontSize:11,color:"rgba(255,255,255,0.75)"}}>rascunhos</div></div>
-        <div><div style={{fontSize:22,fontWeight:800}}>{withImg.length}</div><div style={{fontSize:11,color:"rgba(255,255,255,0.75)"}}>imagens</div></div>
+      <div style={{display:"flex",gap:28,marginTop:"auto"}}>
+        <div><div style={{fontSize:34,fontWeight:800,lineHeight:1,letterSpacing:-1}}>{items.length-withImg.length}</div><div style={{fontSize:12,color:"rgba(255,255,255,0.78)",marginTop:4}}>rascunhos e ideias</div></div>
+        <div><div style={{fontSize:34,fontWeight:800,lineHeight:1,letterSpacing:-1}}>{withImg.length}</div><div style={{fontSize:12,color:"rgba(255,255,255,0.78)",marginTop:4}}>imagens</div></div>
       </div>
     </div>
   );
@@ -7709,10 +7721,11 @@ function DocumentosCard({ onClick }) {
   return (
     <div onClick={onClick} style={{...homeCardStyle("var(--tile-docs)"), height:"100%"}}>
       <CardHeader icon="folder" label="Documentos"/>
-      <div style={{display:"flex",justifyContent:"center",margin:"6px 0 18px"}}><Icon path={I.folder} size={40} color="rgba(255,255,255,0.85)"/></div>
-      <div style={{fontSize:36,fontWeight:800,lineHeight:1}}>{docs.length}</div>
-      <div style={{fontSize:12,color:"rgba(255,255,255,0.8)",marginTop:4}}>documentos</div>
-      <div style={{fontSize:11,color:"rgba(255,255,255,0.65)",marginTop:2}}>{recent} adicionados esta semana</div>
+      <div style={{marginTop:"auto"}}>
+        <div style={{fontSize:36,fontWeight:800,lineHeight:1,letterSpacing:-1}}>{docs.length}<small style={{fontSize:13,fontWeight:600,opacity:0.8,letterSpacing:0,marginLeft:5}}>{docs.length===1?"documento":"documentos"}</small></div>
+        <div style={{fontSize:11.5,color:"rgba(255,255,255,0.8)",marginTop:6,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{docs.length ? `Último: ${docs[docs.length-1].name||"—"}` : "Nenhum ainda"}</div>
+        <div style={{fontSize:11,color:"rgba(255,255,255,0.65)",marginTop:2}}>{recent} nesta semana</div>
+      </div>
     </div>
   );
 }
@@ -7723,11 +7736,13 @@ function AgendaCard({ onClick }) {
   const upcoming = events.filter(e=>new Date(e.date+"T"+(e.time||"23:59"))>=new Date()).sort((a,b)=>new Date(a.date+"T"+(a.time||"00:00"))-new Date(b.date+"T"+(b.time||"00:00")));
   const next = upcoming[0];
   const todayCount = events.filter(e=>e.date===todayStr).length;
+  const [boxRef, box] = useCardBox();
+  const narrow = box.w < 200;
   return (
-    <div onClick={onClick} style={{...homeCardStyle("var(--tile-events)"), height:"100%"}}>
+    <div ref={boxRef} onClick={onClick} style={{...homeCardStyle("var(--tile-events)"), height:"100%"}}>
       <CardHeader icon="calendar" label="Agenda"/>
       <div style={{display:"flex",gap:14,alignItems:"center",flex:1}}>
-        <Icon path={I.calendar} size={34} color="rgba(255,255,255,0.75)"/>
+        {!narrow && <Icon path={I.calendar} size={34} color="rgba(255,255,255,0.75)"/>}
         <div>
           {next ? (<>
             <div style={{fontSize:11,color:"rgba(255,255,255,0.75)"}}>Próximo:</div>
@@ -7737,8 +7752,8 @@ function AgendaCard({ onClick }) {
         </div>
       </div>
       <CardFooter>
-        <span style={{display:"flex",alignItems:"center",gap:6}}><Icon path={I.bell} size={12}/> {todayCount} compromisso{todayCount===1?"":"s"} hoje</span>
-        <span style={{display:"flex",alignItems:"center",gap:4}}>Ver agenda <Icon path={I.next} size={11}/></span>
+        <span style={{display:"flex",alignItems:"center",gap:6,whiteSpace:"nowrap"}}><Icon path={I.bell} size={12}/> {todayCount} hoje</span>
+        {!narrow && <span style={{display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap"}}>Ver agenda <Icon path={I.next} size={11}/></span>}
       </CardFooter>
     </div>
   );
@@ -7750,15 +7765,16 @@ function ContasCard({ onClick }) {
   const total = unpaid.reduce((s,b)=>s+(b.value||0),0);
   const day = new Date().getDate();
   const upcoming = unpaid.filter(b=>+b.dueDay>=day && +b.dueDay<=day+5).length;
+  const [boxRef, box] = useCardBox();
+  const narrow = box.w < 200;
   return (
-    <div onClick={onClick} style={{...homeCardStyle("var(--tile-bills)"), height:"100%"}}>
+    <div ref={boxRef} onClick={onClick} style={{...homeCardStyle("var(--tile-bills)"), height:"100%"}}>
       <CardHeader icon="card" label="Contas"/>
-      <div style={{display:"flex",justifyContent:"center",margin:"6px 0 14px"}}><Icon path={I.card} size={36} color="rgba(255,255,255,0.85)"/></div>
-      <div style={{fontSize:12,color:"rgba(255,255,255,0.8)"}}>Total a pagar</div>
+      <div style={{fontSize:12,color:"rgba(255,255,255,0.8)",marginTop:"auto"}}>Total a pagar</div>
       <div style={{fontSize:24,fontWeight:800}}>{fmtMoney(total)}</div>
       <CardFooter>
-        <span>{upcoming} vencendo em breve</span>
-        <span style={{display:"flex",alignItems:"center",gap:4}}>Ver detalhes <Icon path={I.next} size={11}/></span>
+        <span style={{whiteSpace:"nowrap"}}>{upcoming} {narrow?"a vencer":"vencendo em breve"}</span>
+        {!narrow && <span style={{display:"flex",alignItems:"center",gap:4,whiteSpace:"nowrap"}}>Ver detalhes <Icon path={I.next} size={11}/></span>}
       </CardFooter>
     </div>
   );
@@ -7798,12 +7814,12 @@ function JarbasCard({ onClick }) {
       {/* PAINEL-3 PARTE A: desenho do rosto (mesmas cores/formas do app de voz — olhos
           arredondados em ciano com furo, boca tracejada) no lugar do ícone de fone. O
           SVG já carrega seu próprio fundo escuro, então funciona igual em tema claro/escuro. */}
-      <div style={{display:"flex",justifyContent:"center",margin:"6px 0 18px"}}>
-        <img src="/jarbas-tile.svg" alt="Jarbas" width={52} height={52}
-          style={{borderRadius:14,objectFit:"cover",boxShadow:"0 2px 10px rgba(0,0,0,0.35)"}}/>
+      <img src="/jarbas-tile.svg" alt="Jarbas" width={40} height={40}
+        style={{position:"absolute",top:14,right:14,borderRadius:12,objectFit:"cover",boxShadow:"0 2px 10px rgba(0,0,0,0.35)"}}/>
+      <div style={{marginTop:"auto"}}>
+        <div style={{fontSize:36,fontWeight:800,lineHeight:1,letterSpacing:-1}}>{pending}<small style={{fontSize:13,fontWeight:600,opacity:0.8,letterSpacing:0,marginLeft:5}}>recado{pending===1?"":"s"}</small></div>
+        <div style={{fontSize:12,color:"rgba(255,255,255,0.8)",marginTop:6}}>pendente{pending===1?"":"s"} para você</div>
       </div>
-      <div style={{fontSize:36,fontWeight:800,lineHeight:1}}>{pending}</div>
-      <div style={{fontSize:12,color:"rgba(255,255,255,0.8)",marginTop:4}}>recado{pending===1?"":"s"} pendente{pending===1?"":"s"}</div>
     </div>
   );
 }
@@ -8115,8 +8131,8 @@ function C2LZPage() {
           const ext = c2lzExt(n.fileName);
           const color = n.kind==="file" ? (C2LZ_EXT_COLOR[ext]||"#334155") : (n.color||"#1a3a5c");
           return (
-            <div key={n.id} onClick={()=>open(n)} style={{...homeCardStyle(color), minHeight:150, alignItems:"center", justifyContent:"center", textAlign:"center", cursor:"pointer"}}>
-              <div style={{position:"absolute",top:10,right:10,display:"flex",gap:6,zIndex:5}}>
+            <div key={n.id} className="hov-host" onClick={()=>open(n)} style={{...homeCardStyle(color), minHeight:150, alignItems:"center", justifyContent:"center", textAlign:"center", cursor:"pointer"}}>
+              <div className="hov-x" style={{position:"absolute",top:10,right:10,display:"flex",gap:6,zIndex:5}}>
                 <button title="Editar" onClick={e=>{e.stopPropagation();setModal({node:n});}} style={smallBtn}><Icon path={I.edit} size={11} color="#fff"/></button>
                 <button title="Apagar" onClick={e=>{e.stopPropagation();removeNode(n);}} style={smallBtn}><Icon path={I.x} size={11} color="#fff"/></button>
               </div>
@@ -8159,9 +8175,10 @@ function C2LZCard({ onClick }) {
   return (
     <div onClick={onClick} style={{...homeCardStyle("#0f2b46"), height:"100%"}}>
       <CardHeader icon="folder" label="C2LZ"/>
-      <div style={{display:"flex",justifyContent:"center",margin:"6px 0 18px"}}><Icon path={I.folder} size={40} color="rgba(255,255,255,0.85)"/></div>
-      <div style={{fontSize:36,fontWeight:800,lineHeight:1}}>{arr.length}</div>
-      <div style={{fontSize:12,color:"rgba(255,255,255,0.8)",marginTop:4}}>itens · {files} arquivo{files===1?"":"s"}</div>
+      <div style={{marginTop:"auto"}}>
+        <div style={{fontSize:36,fontWeight:800,lineHeight:1,letterSpacing:-1}}>{arr.length}<small style={{fontSize:13,fontWeight:600,opacity:0.8,letterSpacing:0,marginLeft:5}}>{arr.length===1?"item":"itens"}</small></div>
+        <div style={{fontSize:11.5,color:"rgba(255,255,255,0.8)",marginTop:6,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{arr.length ? `${files} arquivo${files===1?"":"s"} · último: ${[...arr].sort((a,b)=>(b.created||0)-(a.created||0))[0].title}` : "Nada criado ainda"}</div>
+      </div>
     </div>
   );
 }
@@ -8431,9 +8448,9 @@ const OTHER_PROJECT_DEFS = [
 
 function ProjectCard({ color, icon, label, sub, onClick, onDelete }) {
   return (
-    <div onClick={onClick} style={{...homeCardStyle(color), minHeight:150, alignItems:"center", justifyContent:"center", textAlign:"center"}}>
+    <div className="hov-host" onClick={onClick} style={{...homeCardStyle(color), minHeight:150, alignItems:"center", justifyContent:"center", textAlign:"center"}}>
       {onDelete && (
-        <button onClick={e=>{e.stopPropagation();onDelete();}}
+        <button className="hov-x" onClick={e=>{e.stopPropagation();onDelete();}}
           style={{position:"absolute",top:10,right:10,width:22,height:22,borderRadius:"50%",background:"rgba(0,0,0,0.35)",
             border:"1px solid rgba(255,255,255,0.45)",color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",zIndex:5}}>
           <Icon path={I.x} size={11} color="#fff"/>
@@ -8571,12 +8588,6 @@ function GamesPage({ onBackToMenu }) {
           <Icon path={I.plus} size={28} color="var(--text-3)"/>
         </div>
       </div>
-      <button onClick={onBackToMenu} title="Voltar ao Menu"
-        style={{display:"flex",margin:"22px auto 0",transform:"rotate(-90deg)",
-          width:40,height:40,borderRadius:"50%",background:"rgba(0,0,0,0.08)",border:"1px solid var(--border)",
-          alignItems:"center",justifyContent:"center",cursor:"pointer",color:"var(--text-2)"}}>
-        <Icon path={I.next} size={18}/>
-      </button>
       {showAdd && <CustomTileModal icons={GAME_ICON_CHOICES} onSave={addTile} onClose={()=>setShowAdd(false)}/>}
     </div>
   );
@@ -10217,6 +10228,7 @@ function AppContent() {
           </div>
         </div>
         <div style={{display:"flex",alignItems:"center",gap:6,flexShrink:0}}>
+          {(page==="home"||page==="projects"||page==="below"||page==="games"||page==="countdown") && <PageCompass page={page} setPage={setPage}/>}
           {[["search",()=>{}],["bell",()=>{}],["calendar",()=>setPage("events")],["gear",()=>{}]].map(([ic,fn])=>(
             <button key={ic} onClick={fn}
               style={{width:34,height:34,borderRadius:"50%",background:"var(--bg-card)",border:"1px solid var(--border)",
@@ -10257,64 +10269,23 @@ function AppContent() {
           <VerticalSlide mode={page} above={<GamesPage onBackToMenu={()=>setPage("home")}/>} bottom={
             <div style={{position:"relative"}}>
               <BelowPage onNavigate={setPage}/>
-              <button onClick={()=>setPage("home")} title="Voltar ao Menu"
-                style={{position:"absolute",left:"50%",top:6,transform:"translateX(-50%) rotate(90deg)",zIndex:20,
-                  width:40,height:40,borderRadius:"50%",background:"rgba(0,0,0,0.08)",border:"1px solid var(--border)",
-                  display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",color:"var(--text-2)"}}>
-                <Icon path={I.back} size={18}/>
-              </button>
             </div>
           }>
           <div style={{display:"flex",width:"300%",transform:`translateX(${page==="projects"?"-66.6667%":page==="countdown"?"0%":"-33.3333%"})`,transition:"transform .35s ease"}}>
             <div style={{width:"33.3333%",flexShrink:0,position:"relative"}}>
               <CountdownPage/>
-              <button onClick={()=>setPage("home")} title="Voltar ao Menu"
-                style={{position:"absolute",right:10,top:"50%",transform:"translateY(-50%)",zIndex:20,
-                  width:40,height:40,borderRadius:"50%",background:"rgba(0,0,0,0.08)",border:"1px solid var(--border)",
-                  display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",color:"var(--text-2)"}}>
-                <Icon path={I.next} size={18}/>
-              </button>
             </div>
             <div style={{width:"33.3333%",flexShrink:0,position:"relative"}}>
               <HomePage onNavigate={setPage}/>
-              <button onClick={()=>setPage("countdown")} title="Ir para Contagem Regressiva"
-                style={{position:"absolute",left:10,top:"50%",transform:"translateY(-50%)",zIndex:20,
-                  width:40,height:40,borderRadius:"50%",background:"rgba(0,0,0,0.18)",border:"none",
-                  display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",color:"#fff"}}>
-                <Icon path={I.back} size={18}/>
-              </button>
-              <button onClick={()=>setPage("projects")} title="Ir para Projetos"
-                style={{position:"absolute",right:10,top:"50%",transform:"translateY(-50%)",zIndex:20,
-                  width:40,height:40,borderRadius:"50%",background:"rgba(0,0,0,0.18)",border:"none",
-                  display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",color:"#fff"}}>
-                <Icon path={I.next} size={18}/>
-              </button>
-              <button onClick={()=>setPage("games")} title="Ir para Jogos"
-                style={{position:"absolute",left:"50%",top:6,transform:"translateX(-50%) rotate(-90deg)",zIndex:20,
-                  width:40,height:40,borderRadius:"50%",background:"rgba(0,0,0,0.18)",border:"none",
-                  display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",color:"#fff"}}>
-                <Icon path={I.next} size={18}/>
-              </button>
-              <button onClick={()=>setPage("below")} title="Ir para Ferramentas (DJ Mix, Raporizador, Whiteboard, Letreiro)"
-                style={{position:"absolute",left:"50%",bottom:6,transform:"translateX(-50%) rotate(90deg)",zIndex:20,
-                  width:40,height:40,borderRadius:"50%",background:"rgba(0,0,0,0.18)",border:"none",
-                  display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",color:"#fff"}}>
-                <Icon path={I.next} size={18}/>
-              </button>
             </div>
             <div style={{width:"33.3333%",flexShrink:0,position:"relative"}}>
               <ProjectsPage/>
-              <button onClick={()=>setPage("home")} title="Voltar ao Menu"
-                style={{position:"absolute",left:10,top:"50%",transform:"translateY(-50%)",zIndex:20,
-                  width:40,height:40,borderRadius:"50%",background:"rgba(0,0,0,0.08)",border:"1px solid var(--border)",
-                  display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",color:"var(--text-2)"}}>
-                <Icon path={I.back} size={18}/>
-              </button>
             </div>
           </div>
           </VerticalSlide>
         ) : renderPage()}
       </main>
+
 
       <footer style={{borderTop:"1px solid var(--border-2)",padding:"8px 20px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
         <span style={{fontSize:10,color:"var(--border)",letterSpacing:1}}>PAINEL DE CONTROLE PESSOAL · v3.0</span>
@@ -10329,6 +10300,22 @@ function AppContent() {
 
 // ── Login (sessão única, só o Gustavo) — a aba "Dados" com a senha antiga
 // continua existindo no painel, mas quem protege de verdade agora é isto. ──
+// ─── Bússola de páginas (substitui as setas laterais) ─────────────────────────
+function PageCompass({ page, setPage }) {
+  const grid = [
+    [null, {k:"games",t:"Jogos"}, null],
+    [{k:"countdown",t:"Contagem Regressiva"}, {k:"home",t:"Menu"}, {k:"projects",t:"Projetos"}],
+    [null, {k:"below",t:"Ferramentas"}, null],
+  ];
+  return (
+    <div className="page-compass" aria-label="Navegação entre páginas">
+      {grid.flat().map((c,i)=> c ? (
+        <button key={i} title={c.t} aria-label={c.t} onClick={()=>setPage(c.k)} className={page===c.k?"on":""}><i/></button>
+      ) : <span key={i}/>)}
+    </div>
+  );
+}
+
 function AuthGate({ children }) {
   const [status, setStatus] = useState("checking"); // checking | authed | login
   const [password, setPassword] = useState("");
