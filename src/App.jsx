@@ -1646,7 +1646,7 @@ function CountdownPanel() {
                 </button>
                 <div style={{paddingRight:24}}>
                   <h3 style={{margin:0,fontSize:16,fontWeight:800,color:"var(--text-1)",lineHeight:1.3}}>{c.title}</h3>
-                  <div style={{fontSize:12,color:"var(--text-3)",marginTop:4,textTransform:"capitalize"}}>{label}</div>
+                  <div className="cap1" style={{fontSize:12,color:"var(--text-3)",marginTop:4,textTransform:"none"}}>{label}</div>
                 </div>
                 <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:8}}>
                   {[[d,"dias"],[h,"horas"],[m,"min"],[sec,"seg"]].map(([v,l])=>(
@@ -1671,7 +1671,6 @@ function CountdownPanel() {
 function CountdownPage({ onBackToMenu }) {
   return (
     <div style={{padding:"20px"}}>
-      <div style={{fontSize:13,fontWeight:800,color:"var(--text-2)",letterSpacing:1,marginBottom:14}}>⏳ CONTAGEM REGRESSIVA</div>
       <CountdownPanel/>
     </div>
   );
@@ -2170,7 +2169,7 @@ function DiaryPage() {
       <div style={{display:"flex",flexWrap:"wrap",justifyContent:"space-between",alignItems:"flex-end",gap:16,marginBottom:18}}>
         <div>
           <div style={{fontSize:26,fontWeight:800,color:"var(--text-1)"}}>Diário</div>
-          <div style={{fontSize:13,color:"var(--text-3)",textTransform:"capitalize",marginTop:2}}>
+          <div className="cap1" style={{fontSize:13,color:"var(--text-3)",textTransform:"none",marginTop:2}}>
             {now.toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}
           </div>
         </div>
@@ -2214,7 +2213,7 @@ function DiaryPage() {
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10}}>
             <button onClick={()=>{ if(calMonth===0){setCalMonth(11);setCalYear(y=>y-1);} else setCalMonth(m=>m-1); }}
               style={{background:"none",border:"none",cursor:"pointer",color:"var(--text-2)"}}><Icon path={I.back} size={14}/></button>
-            <span style={{fontSize:13,fontWeight:700,textTransform:"capitalize"}}>{new Date(calYear,calMonth,1).toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</span>
+            <span className="cap1" style={{fontSize:13,fontWeight:700,textTransform:"none"}}>{new Date(calYear,calMonth,1).toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</span>
             <button onClick={()=>{ if(calMonth===11){setCalMonth(0);setCalYear(y=>y+1);} else setCalMonth(m=>m+1); }}
               style={{background:"none",border:"none",cursor:"pointer",color:"var(--text-2)"}}><Icon path={I.next} size={14}/></button>
           </div>
@@ -2333,7 +2332,7 @@ function DiaryPage() {
                 {isToday?"HOJE · ":""}{dayLabel}
               </span>
             </div>
-            <div style={{fontSize:11.5,color:"var(--text-3)",textTransform:"capitalize",marginBottom:12}}>
+            <div className="cap1" style={{fontSize:11.5,color:"var(--text-3)",textTransform:"none",marginBottom:12}}>
               {weekday} · {g.items.length} {g.items.length===1?"momento":"momentos"}
             </div>
             <div>
@@ -3074,7 +3073,7 @@ function JarbasDiarioTab() {
         <button onClick={() => changeDia(-1)} style={{ background: "var(--bg-card)", border: "1px solid var(--border)", borderRadius: 10, width: 36, height: 36, cursor: "pointer", color: "var(--text-2)" }}><Icon path={I.back} size={14} /></button>
         <input type="date" value={dia} max={todayISODate()} onChange={e => setDia(e.target.value || todayISODate())} style={{ ...inp, width: "auto" }} />
         <button onClick={() => changeDia(1)} disabled={isToday} style={{ background: "var(--bg-card)", border: "1px solid var(--border)", borderRadius: 10, width: 36, height: 36, cursor: isToday ? "default" : "pointer", color: "var(--text-2)", opacity: isToday ? 0.4 : 1 }}><Icon path={I.next} size={14} /></button>
-        <span style={{ fontSize: 13, color: "var(--text-3)", textTransform: "capitalize" }}>{diaLabel}</span>
+        <span className="cap1" style={{ fontSize: 13, color: "var(--text-3)", textTransform:"none" }}>{diaLabel}</span>
         {!isToday && <button onClick={() => setDia(todayISODate())} style={{ marginLeft: "auto", background: "none", border: "1px solid var(--border)", borderRadius: 10, padding: "6px 12px", color: "var(--text-3)", fontSize: 12, cursor: "pointer" }}>Hoje</button>}
       </div>
 
@@ -6020,7 +6019,7 @@ function AgendaPage() {
         <div className="agenda-calendar">
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
             <button onClick={prevMonth} style={navBtn}><Icon path={I.back} size={14}/></button>
-            <div style={{textTransform:"capitalize",fontWeight:700,fontSize:14}}>{monthLabel}</div>
+            <div className="cap1" style={{textTransform:"none",fontWeight:700,fontSize:14}}>{monthLabel}</div>
             <button onClick={nextMonth} style={navBtn}><Icon path={I.next} size={14}/></button>
           </div>
           <button onClick={goToday}
@@ -6055,7 +6054,7 @@ function AgendaPage() {
           {dayFilter ? (
             <div>
               <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
-                <div style={{fontSize:12,color:"var(--accent)",letterSpacing:1.5,fontWeight:700,textTransform:"capitalize"}}>
+                <div className="cap1" style={{fontSize:12,color:"var(--accent)",letterSpacing:1.5,fontWeight:700,textTransform:"none"}}>
                   {new Date(dayFilter+"T12:00").toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long"})}{dayFilter===todayStr?" · Hoje":""}
                 </div>
                 <button onClick={()=>setDayFilter(null)}
@@ -6072,8 +6071,8 @@ function AgendaPage() {
             <>
               {sortedDates.filter(ds=>ds>=todayStr).map(ds=>(
                 <div key={ds} style={{marginBottom:18}}>
-                  <div style={{fontSize:11,color: ds===todayStr?"var(--accent)":"var(--text-3)",letterSpacing:1.5,fontWeight:700,
-                    marginBottom:8,paddingBottom:6,borderBottom:"1px solid var(--border-2)",textTransform:"capitalize"}}>
+                  <div className="cap1" style={{fontSize:11,color: ds===todayStr?"var(--accent)":"var(--text-3)",letterSpacing:1.5,fontWeight:700,
+                    marginBottom:8,paddingBottom:6,borderBottom:"1px solid var(--border-2)",textTransform:"none"}}>
                     {new Date(ds+"T12:00").toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long"})}{ds===todayStr?" · Hoje":""}
                   </div>
                   {eventsByDate[ds].map(e=>(
@@ -6092,8 +6091,8 @@ function AgendaPage() {
                   </button>
                   {showPast && sortedDates.filter(ds=>ds<todayStr).sort().reverse().map(ds=>(
                     <div key={ds} style={{marginBottom:18, opacity:0.75}}>
-                      <div style={{fontSize:11,color:"var(--text-3)",letterSpacing:1.5,fontWeight:700,
-                        marginBottom:8,paddingBottom:6,borderBottom:"1px solid var(--border-2)",textTransform:"capitalize"}}>
+                      <div className="cap1" style={{fontSize:11,color:"var(--text-3)",letterSpacing:1.5,fontWeight:700,
+                        marginBottom:8,paddingBottom:6,borderBottom:"1px solid var(--border-2)",textTransform:"none"}}>
                         {new Date(ds+"T12:00").toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long"})}
                       </div>
                       {eventsByDate[ds].map(e=>(
@@ -7326,7 +7325,7 @@ function SaudePage() {
       <div style={{...card,display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
         <button onClick={()=>setDate(saudeAdd(date,-1))} style={chip(false)}>‹</button>
         <div style={{textAlign:"center",flex:1,minWidth:160}}>
-          <div style={{fontWeight:800,fontSize:16,textTransform:"capitalize"}}>{dayTitle}</div>
+          <div className="cap1" style={{fontWeight:800,fontSize:16,textTransform:"none"}}>{dayTitle}</div>
           <div style={{fontSize:12,color:"var(--text-3)"}}>{date===today?"Hoje":saudeDayHas(logs[date])?"Registrado":"Sem registro"}{saudeDayHas(logs[date])?" ✔":""}</div>
         </div>
         <button onClick={()=>setDate(saudeAdd(date,1))} disabled={date>=today} style={{...chip(false),opacity:date>=today?0.4:1}}>›</button>
@@ -7380,7 +7379,7 @@ function SaudePage() {
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
           <button onClick={()=>nav(-1)} style={chip(false)}>‹</button>
           <div style={{textAlign:"center"}}>
-            <div style={{fontWeight:800,fontSize:16,textTransform:"capitalize"}}>{first.toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</div>
+            <div className="cap1" style={{fontWeight:800,fontSize:16,textTransform:"none"}}>{first.toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</div>
             <div style={{fontSize:12,color:"var(--text-3)"}}>{doneCount} de {daysIn} dias com check</div>
           </div>
           <button onClick={()=>nav(1)} style={chip(false)}>›</button>
@@ -7565,7 +7564,10 @@ function SaudeCard({ onClick }) {
 // ─── HOME DASHBOARD (v4 design) ────────────────────────────────────────────────
 function homeCardStyle(color) {
   return {
-    background:color, borderRadius:20, padding:20, color:"#fff", position:"relative",
+    backgroundColor:color,
+    backgroundImage:`linear-gradient(160deg, rgba(255,255,255,0.16), rgba(255,255,255,0) 46%), linear-gradient(160deg, color-mix(in srgb, ${color} 90%, #fff), color-mix(in srgb, ${color} 84%, #000))`,
+    boxShadow:"0 1px 0 rgba(255,255,255,0.2) inset, 0 10px 24px -14px rgba(10,25,45,0.55)",
+    borderRadius:20, padding:20, color:"#fff", position:"relative",
     display:"flex", flexDirection:"column", cursor:"pointer", overflow:"hidden", minHeight:170,
   };
 }
@@ -8236,6 +8238,14 @@ function HomePage({ onNavigate }) {
   const ghostElRef = useRef(null);
   const today = new Date();
   const dateLabel = today.toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long"});
+  const [hTasks] = useKV("tasks_v1", []);
+  const [hEvents] = useKV("events_v1", []);
+  const nowCount = (Array.isArray(hTasks)?hTasks:[]).filter(t=>t.status==="now").length;
+  const evTodayCount = (Array.isArray(hEvents)?hEvents:[]).filter(e=>e.date===todayISODate()).length;
+  const summaryBits = [
+    nowCount ? `${nowCount} ${nowCount===1?"tarefa":"tarefas"} agora` : null,
+    evTodayCount ? `${evTodayCount} ${evTodayCount===1?"compromisso":"compromissos"} hoje` : null,
+  ].filter(Boolean);
 
   const addCustomTile = (t) => {
     setCustomTiles(prev => [...prev, { id:"custom_"+Date.now(), ...t, color: nextTileColor(prev.length) }]);
@@ -8333,7 +8343,7 @@ function HomePage({ onNavigate }) {
       <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:24,flexWrap:"wrap",gap:10}}>
         <div>
           <div style={{fontSize:32,fontWeight:800,color:"var(--text-1)"}}>Olá, Gustavo</div>
-          <div style={{fontSize:14,color:"var(--text-3)",textTransform:"capitalize",marginTop:2}}>{dateLabel}</div>
+          <div className="cap1" style={{fontSize:14,color:"var(--text-3)",textTransform:"none",marginTop:2}}>{dateLabel}{summaryBits.length>0 && <span style={{color:"var(--accent)",fontWeight:700}}> · {summaryBits.join(" · ")}</span>}</div>
         </div>
         <button onClick={()=>setEditMode(m=>!m)}
           style={{background: editMode?"var(--accent)":"var(--bg-card)", border:"1px solid var(--border)", borderRadius:20,
@@ -8549,7 +8559,6 @@ function GamesPage({ onBackToMenu }) {
   const deleteTile = (id) => setTiles(prev => (Array.isArray(prev) ? prev : DEFAULT_GAME_TILES).filter(t=>t.id!==id));
   return (
     <div style={{padding:"20px"}}>
-      <div style={{fontSize:13,fontWeight:800,color:"var(--text-2)",letterSpacing:1,marginBottom:14}}>🎮 JOGOS</div>
       <div className="project-grid">
         {list.map(t=>(
           <ProjectCard key={t.id} color={t.color} icon={t.icon} label={t.title} sub=""
@@ -8931,6 +8940,8 @@ const PAGE_META = {
   dj:           {label:"DJ Mix",               emoji:"🎧"},
   saude:        {label:"Saúde",                emoji:"❤️"},
   c2lz:         {label:"C2LZ",                 emoji:"🏢"},
+  countdown:    {label:"Contagem Regressiva",  emoji:"⏳"},
+  games:        {label:"Jogos",                emoji:"🎮"},
 };
 
 // ─── BAT PAGE ─────────────────────────────────────────────────────────────────
