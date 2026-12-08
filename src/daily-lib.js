@@ -285,3 +285,103 @@ export function pickDefaultTag(allTags, want) {
   const w = norm(want);
   return allTags.find(x => norm(x) === w) || allTags.find(x => norm(x).startsWith(w)) || want;
 }
+
+// ── aba Rotinas: tarefas recorrentes + linha do tempo do dia ──
+// Rotina: { id, title, time:"HH:mm", days:[0..6] (0 = domingo), doneDates:["YYYY-MM-DD"], createdAt }
+export const WEEKDAYS = [["D", "Dom", "Domingo"], ["S", "Seg", "Segunda"], ["T", "Ter", "Terça"], ["Q", "Qua", "Quarta"], ["Q", "Qui", "Quinta"], ["S", "Sex", "Sexta"], ["S", "Sáb", "Sábado"]];
+export const BLOCK_MIN = 30; // duração exibida de cada item na régua
+
+export function timeToMin(hhmm) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || "").trim());
+  if (!m) return null;
+  const h = Number(m[1]), mi = Number(m[2]);
+  return h > 23 || mi > 59 ? null : h * 60 + mi;
+}
+export const minToTime = min => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
+export const weekdayOf = dateStr => new Date(dateStr + "T12:00:00").getDay();
+
+export function newRoutine({ title, time, days }) {
+  const t = String(title || "").trim();
+  const ds = [...new Set((days || []).map(Number))].filter(d => d >= 0 && d <= 6).sort((a, b) => a - b);
+  if (!t || timeToMin(time) === null || ds.length === 0) return null;
+  return { id: Date.now() + Math.floor(Math.random() * 1000), title: t, time: minToTime(timeToMin(time)), days: ds, doneDates: [], createdAt: nowISO() };
+}
+
+export const routinesFor = (routines, dateStr) =>
+  (Array.isArray(routines) ? routines : [])
+    .filter(r => (r.days || []).includes(weekdayOf(dateStr)) && timeToMin(r.time) !== null)
+    .sort((a, b) => timeToMin(a.time) - timeToMin(b.time) || String(a.title).localeCompare(String(b.title), "pt-BR"));
+
+export const isRoutineDone = (r, dateStr) => (r.doneDates || []).includes(dateStr);
+
+// Marca/desmarca a rotina como feita no dia (guarda só os últimos 90 dias)
+export const toggleRoutineDone = (routines, id, dateStr) =>
+  routines.map(r => {
+    if (r.id !== id) return r;
+    const has = isRoutineDone(r, dateStr);
+    const next = has ? r.doneDates.filter(d => d !== dateStr) : [...(r.doneDates || []), dateStr];
+    return { ...r, doneDates: next.sort().slice(-90) };
+  });
+
+export function daysLabel(days) {
+  const d = [...new Set(days || [])].sort((a, b) => a - b).join(",");
+  if (d === "0,1,2,3,4,5,6") return "Todos os dias";
+  if (d === "1,2,3,4,5") return "Dias úteis";
+  if (d === "0,6") return "Fins de semana";
+  return (days || []).slice().sort((a, b) => a - b).map(x => WEEKDAYS[x][1]).join(", ");
+}
+
+// Tarefa com horário definido para o dia: prazo (dueDate) no dia, com hora, não concluída.
+// Convenção do painel: "23:59" é o prazo só com data (captura rápida) — não conta como horário.
+export function taskMinuteOn(t, dateStr) {
+  if (isDone(t) || !t.dueDate) return null;
+  const d = new Date(t.dueDate);
+  if (isNaN(d.getTime()) || localDay(t.dueDate) !== dateStr) return null;
+  const min = d.getHours() * 60 + d.getMinutes();
+  return min === 23 * 60 + 59 ? null : min;
+}
+
+// Tudo o que entra na régua do dia: rotinas, compromissos da agenda e tarefas com horário.
+// timed: com horário (ordenados); allDay: compromissos sem hora.
+export function dayItems({ routines, events, tasks, dateStr }) {
+  const timed = [], allDay = [];
+  routinesFor(routines, dateStr).forEach(r => timed.push({ kind: "routine", key: `r${r.id}`, id: r.id, title: r.title, min: timeToMin(r.time), done: isRoutineDone(r, dateStr) }));
+  (Array.isArray(events) ? events : []).filter(e => e.date === dateStr).forEach(e => {
+    const min = timeToMin(e.time);
+    const base = { kind: "event", key: `e${e.id}`, id: e.id, title: e.title, source: e.source, outlookAccount: e.outlookAccount, local: e.local };
+    if (min === null) allDay.push(base); else timed.push({ ...base, min });
+  });
+  (Array.isArray(tasks) ? tasks : []).forEach(t => {
+    const min = taskMinuteOn(t, dateStr);
+    if (min !== null) timed.push({ kind: "task", key: `t${t.id}`, id: t.id, title: t.text, min, status: getStatus(t) });
+  });
+  const order = { event: 0, routine: 1, task: 2 };
+  timed.sort((a, b) => a.min - b.min || order[a.kind] - order[b.kind] || String(a.title).localeCompare(String(b.title), "pt-BR"));
+  return { timed, allDay };
+}
+
+// Colunas para itens que se sobrepõem na régua (como numa agenda): cada item recebe col e cols (do seu grupo).
+export function layoutColumns(items, blockMin = BLOCK_MIN) {
+  const out = items.map(i => ({ ...i }));
+  let group = [], groupEnd = -1, colEnds = [];
+  const flush = () => { const n = colEnds.length; group.forEach(i => { i.cols = n; }); group = []; colEnds = []; groupEnd = -1; };
+  out.forEach(item => {
+    if (group.length && item.min >= groupEnd) flush();
+    let col = colEnds.findIndex(end => end <= item.min);
+    if (col === -1) { col = colEnds.length; colEnds.push(0); }
+    colEnds[col] = item.min + blockMin;
+    item.col = col;
+    groupEnd = Math.max(groupEnd, item.min + blockMin);
+    group.push(item);
+  });
+  flush();
+  return out;
+}
+
+// Faixa visível da régua, alinhada em horas cheias: padrão 06:00–23:00, ampliada para caber itens e o "agora".
+export function timelineRange(items, nowMin, { defStart = 6 * 60, defEnd = 23 * 60 } = {}) {
+  const mins = items.map(i => i.min);
+  const first = Math.min(defStart, nowMin ?? defStart, ...(mins.length ? [Math.min(...mins)] : []));
+  const last = Math.max(defEnd, nowMin ?? defEnd, ...(mins.length ? [Math.max(...mins) + BLOCK_MIN] : []));
+  return { start: Math.floor(first / 60) * 60, end: Math.min(24 * 60, Math.ceil(last / 60) * 60) };
+}
