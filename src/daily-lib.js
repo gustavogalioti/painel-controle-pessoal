@@ -363,19 +363,54 @@ export function dayItems({ routines, events, tasks, dateStr }) {
 // Faixas para a linha do tempo HORIZONTAL: cada item vira um cartão centrado no seu horário, acima ou abaixo da linha.
 // Cartões que se tocariam vão para outra faixa. Ordem das faixas: acima 0, abaixo 0, acima 1, abaixo 1…
 // Devolve os itens com { side: "above"|"below", level } e quantos níveis há de cada lado.
-export function layoutLanes(items, { pxPerMin = 2.4, cardPx = 168, gap = 8 } = {}) {
+export function layoutLanes(items, { pxPerMin = 2.4, cardPx = 168, gap = 8, start = 0, padX = 0, width = Infinity } = {}) {
   const ends = []; // borda direita (px) do último cartão de cada faixa
   const out = items.map(i => ({ ...i }));
   out.forEach(it => {
-    const x = it.min * pxPerMin;
-    let idx = ends.findIndex(e => e <= x - cardPx / 2 - gap);
+    let left = padX + (it.min - start) * pxPerMin - cardPx / 2;
+    // com largura definida (dia inteiro na tela), o cartão não vaza: a haste continua no horário exato
+    if (Number.isFinite(width)) left = Math.max(2, Math.min(left, width - cardPx - 2));
+    let idx = ends.findIndex(e => e <= left - gap);
     if (idx === -1) { idx = ends.length; ends.push(-Infinity); }
-    ends[idx] = x + cardPx / 2;
+    ends[idx] = left + cardPx;
+    it.left = left;
     it.side = idx % 2 === 0 ? "above" : "below";
     it.level = Math.floor(idx / 2);
   });
   return { items: out, above: Math.ceil(ends.length / 2), below: Math.floor(ends.length / 2) };
 }
+
+// Ícone do item pelo assunto do título (para bater o olho e reconhecer); sem correspondência, pelo tipo.
+const ICON_RULES = [
+  [/\b(academia|treino|treinar|musculacao|crossfit)\b/, "🏋️"],
+  [/\b(corrida|correr)\b/, "🏃"],
+  [/\b(cachorro|cao|dog)\b/, "🐕"],
+  [/\b(caminhada|caminhar)\b/, "🚶"],
+  [/\b(cafe)\b/, "☕"],
+  [/\b(almoco|almocar|jantar|janta|lanche|refeicao)\b/, "🍽️"],
+  [/\b(agua)\b/, "💧"],
+  [/\b(remedio|vitamina|creatina|suplemento)s?\b/, "💊"],
+  [/\b(e-?mails?)\b/, "📧"],
+  [/\b(mercado|abertura|fechamento|bolsa|pregao|carteira)\b/, "📈"],
+  [/\b(reuniao|call|ligar|ligacao)\b/, "📞"],
+  [/\b(ler|leitura|livro|estudar|estudo|curso|aula)\b/, "📚"],
+  [/\b(dormir|sono)\b/, "😴"],
+  [/\b(acordar|despertar)\b/, "⏰"],
+  [/\b(banho)\b/, "🚿"],
+  [/\b(meditar|meditacao|oracao|orar|rezar)\b/, "🧘"],
+  [/\b(pagar|pagamento|boleto)\b/, "💳"],
+];
+export function itemIcon(title, kind) {
+  const t = String(title || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const hit = ICON_RULES.find(([re]) => re.test(t));
+  return hit ? hit[1] : kind === "event" ? "📅" : kind === "task" ? "✅" : "🔁";
+}
+
+// Períodos do dia (fundo colorido da linha do tempo), recortados na faixa visível
+export const dayPeriods = ({ start, end }) =>
+  [["dawn", "Madrugada", "🌌", 0, 360], ["morning", "Manhã", "🌅", 360, 720], ["afternoon", "Tarde", "☀️", 720, 1080], ["night", "Noite", "🌙", 1080, 1440]]
+    .map(([key, label, icon, a, b]) => ({ key, label, icon, from: Math.max(a, start), to: Math.min(b, end) }))
+    .filter(p => p.to > p.from);
 
 // Faixa visível da linha do tempo, alinhada em horas cheias: padrão 06:00–23:00, ampliada para caber itens e o "agora".
 export function timelineRange(items, nowMin, { defStart = 6 * 60, defEnd = 23 * 60 } = {}) {
