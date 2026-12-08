@@ -220,6 +220,14 @@ assert.deepEqual(L.layoutLanes([mkI(0, "x")]).items[0].side, "above");
 assert.deepEqual(L.layoutLanes([mkI(540, "a"), mkI(570, "b")], { pxPerMin: 10, cardPx: 100 }).items.map(i => i.side), ["above", "above"], "30 min × 10px = 300px: cabem na mesma faixa");
 
 // faixa visível
+{
+  const fit = L.layoutLanes([{ min: 360 }, { min: 1380 }], { pxPerMin: 0.3, cardPx: 80, start: 360, padX: 18, width: 342 });
+  assert.deepEqual(fit.items.map(i => i.left), [2, 260], "cartões das pontas ficam dentro da largura");
+  assert.equal(L.itemIcon("Revisar e-mails", "routine"), "📧");
+  assert.equal(L.itemIcon("Tomar remédio", "routine"), "💊");
+  assert.equal(L.itemIcon("Qualquer", "task"), "✅");
+  assert.deepEqual(L.dayPeriods({ start: 360, end: 1380 }).map(p => p.key), ["morning", "afternoon", "night"]);
+}
 assert.deepEqual(L.timelineRange([], 600), { start: 360, end: 1380 }, "padrão 06–23");
 assert.deepEqual(L.timelineRange([{ min: 5 * 60 + 10 }], 600), { start: 300, end: 1380 }, "estende para cima");
 assert.deepEqual(L.timelineRange([{ min: 22 * 60 + 45 }], 600), { start: 360, end: 1440 }, "estende para baixo (22:45 + bloco) e limita em 24h");

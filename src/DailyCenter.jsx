@@ -1090,8 +1090,8 @@ function OnePagerView({ c }) {
 // Tarefas recorrentes (dias da semana + horário) numa LINHA DO TEMPO horizontal do dia, junto com os compromissos da
 // agenda e as tarefas que têm horário definido. A linha avança com o relógio (trecho já percorrido destacado) e uma
 // marca vermelha indica o "agora". Cada item é um cartão ligado, por uma haste, ao seu horário na linha.
-const PX_MIN = 2.4;   // px por minuto (1 hora = 144 px)
-const CARD_W = 168, CARD_H = 52, V_GAP = 10, STEM = 16, PAD_X = 96, LABEL_H = 34;
+const PX_MIN = 2.4;   // visão ampliada: px por minuto (1 hora = 144 px)
+const CARD_H = 58, V_GAP = 8, STEM = 14, TOP = 30, LABEL_H = 32;
 const KIND_LABEL = { routine: "Rotina", event: "Compromisso", task: "Tarefa" };
 const nowMinutes = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
 
@@ -1145,26 +1145,62 @@ function RoutinesView({ c }) {
   const [nowMin, setNowMin] = useState(nowMinutes);
   const [editing, setEditing] = useState(null); // null | "new" | id
   const scrollRef = useRef(null);
+  const [zoom, setZoom] = useState(false); // false = dia inteiro na tela
+  const [viewW, setViewW] = useState(0);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => setViewW(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => { const id = setInterval(() => setNowMin(nowMinutes()), 15000); return () => clearInterval(id); }, []);
 
   const items = L.dayItems({ routines, events: c.agenda.events, tasks: c.tasks, dateStr: c.today });
   const range = L.timelineRange(items.timed, nowMin);
-  const lanes = L.layoutLanes(items.timed, { pxPerMin: PX_MIN, cardPx: CARD_W });
+  const W = viewW || 900;
+  const padX = zoom ? 96 : 18;
+  const cardW = zoom ? 168 : W >= 900 ? 118 : W >= 600 ? 104 : 80;
+  const ppm = zoom ? PX_MIN : Math.max(0.05, (W - padX * 2) / (range.end - range.start));
+  const span = (range.end - range.start) * ppm;
+  const innerW = span + padX * 2;
+  const lanes = L.layoutLanes(items.timed, { pxPerMin: ppm, cardPx: cardW, gap: zoom ? 8 : 4, start: range.start, padX, width: innerW });
   const aboveH = lanes.above ? lanes.above * (CARD_H + V_GAP) + STEM : 0;
   const belowH = lanes.below ? lanes.below * (CARD_H + V_GAP) + STEM : 0;
-  const axisY = aboveH + 16;
+  const axisY = TOP + Math.max(aboveH, 18) + 8;
   const innerH = axisY + LABEL_H + belowH + 8;
-  const span = (range.end - range.start) * PX_MIN;
-  const innerW = span + PAD_X * 2;
-  const xOf = min => PAD_X + (min - range.start) * PX_MIN;
+  const xOf = min => padX + (min - range.start) * ppm;
   const hours = []; for (let m = range.start; m <= range.end; m += 60) hours.push(m);
+  const labelEvery = ppm * 60 >= 38 ? 1 : ppm * 60 >= 24 ? 2 : 3;
+  const periods = L.dayPeriods(range);
   const nowX = xOf(nowMin);
+  const next = items.timed.find(i => i.min > nowMin && !i.done);
+  const inMin = next ? Math.ceil(next.min - nowMin) : 0;
   const todays = L.routinesFor(routines, c.today);
   const doneToday = todays.filter(r => L.isRoutineDone(r, c.today)).length;
 
   const goNow = () => { const el = scrollRef.current; if (el) el.scrollLeft = Math.max(0, nowX - el.clientWidth / 3); };
-  useEffect(() => { goNow(); }, []); // eslint-disable-line react-hooks/exhaustive-deps — só ao abrir a aba
+  useEffect(() => { if (zoom) goNow(); else if (scrollRef.current) scrollRef.current.scrollLeft = 0; }, [zoom]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // tela estreita (celular): o dia inteiro vira uma coluna compacta, sem cartões se cruzando
+  const compact = !zoom && viewW > 0 && viewW < 560;
+  const rows = [];
+  if (compact) {
+    let nowIn = false, period = null;
+    const nowRow = { type: "now", key: "now" };
+    items.timed.forEach(it => {
+      if (!nowIn && it.min > nowMin) { rows.push(nowRow); nowIn = true; }
+      const p = L.dayPeriods({ start: 0, end: 1440 }).find(x => it.min >= x.from && it.min < x.to);
+      if (p && p.key !== period) { period = p.key; rows.push({ type: "period", key: `p-${p.key}`, p }); }
+      rows.push({ type: "item", key: it.key, it, p });
+    });
+    if (!nowIn) rows.push(nowRow);
+  }
 
   const save = patch => {
     if (editing === "new") setSaved(prev => [{ ...L.newRoutine(patch), }, ...(Array.isArray(prev) ? prev : [])]);
@@ -1188,7 +1224,11 @@ function RoutinesView({ c }) {
           <h2 id="dcc-rt-h">Hoje · {longDate(c.today)}</h2>
           <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             {todays.length > 0 && <span className="dcc-pill dcc-pill-ok">{doneToday}/{todays.length} rotinas feitas</span>}
-            <button className="dcc-btn" style={{ padding: "3px 10px" }} onClick={goNow}><Ic d="clock" size={13} /> Ir para agora</button>
+            <span className="dcc-rt-zoom" role="group" aria-label="Escala da linha do tempo">
+              <button type="button" aria-pressed={!zoom} onClick={() => setZoom(false)}>Dia inteiro</button>
+              <button type="button" aria-pressed={zoom} onClick={() => setZoom(true)}>Ampliar</button>
+            </span>
+            {zoom && <button className="dcc-btn" style={{ padding: "3px 10px" }} onClick={goNow}><Ic d="clock" size={13} /> Ir para agora</button>}
           </span>
         </div>
         <div className="dcc-rt-legend" aria-hidden="true">
@@ -1199,42 +1239,92 @@ function RoutinesView({ c }) {
             <b>Dia todo</b> {items.allDay.map(e => <span key={e.key} className="dcc-pill dcc-pill-neutral">{e.title}</span>)}
           </div>
         )}
+        {next && (
+          <div className={`dcc-rt-next k-${next.kind}`}>
+            <span className="dcc-rt-next-ic" aria-hidden="true">{L.itemIcon(next.title, next.kind)}</span>
+            <span className="dcc-rt-next-main"><small>A seguir · {L.minToTime(next.min)}</small><b>{next.title}</b></span>
+            <span className="dcc-rt-next-in">em {L.fmtMin(inMin)}</span>
+          </div>
+        )}
         <div className="dcc-rt-scroll" ref={scrollRef}>
+          {compact ? (
+            <ol className="dcc-rt-col">
+              {rows.map(row => {
+                if (row.type === "now") return <li key={row.key} className="dcc-rt-col-now" aria-label={`Agora, ${L.minToTime(Math.floor(nowMin))}`}><span>{L.minToTime(Math.floor(nowMin))}</span><i /></li>;
+                if (row.type === "period") return <li key={row.key} className={`dcc-rt-col-period p-${row.p.key}`}>{row.p.icon} {row.p.label}</li>;
+                const it = row.it;
+                const past = it.min + L.BLOCK_MIN <= nowMin;
+                const cls = `dcc-rt-item k-${it.kind}${it.done ? " is-done" : ""}${past && it.kind === "routine" && !it.done ? " is-missed" : ""}${past ? " is-past" : ""}${next && next.key === it.key ? " is-next" : ""}`;
+                const inner = (
+                  <>
+                    <span className="dcc-rt-ic" aria-hidden="true">{L.itemIcon(it.title, it.kind)}</span>
+                    <span className="dcc-rt-title">{it.title}</span>
+                    {it.done && <span className="dcc-rt-ok" aria-hidden="true"><Ic d="check" size={11} sw={3.5} /></span>}
+                  </>
+                );
+                return (
+                  <li key={row.key} className={`dcc-rt-col-row p-${row.p ? row.p.key : "morning"}`}>
+                    <span className="dcc-rt-time">{L.minToTime(it.min)}</span>
+                    {it.kind === "routine" ? (
+                      <button type="button" className={cls} data-min={it.min} aria-pressed={it.done} aria-label={`${it.done ? "Desmarcar" : "Marcar como feita"} a rotina: ${it.title} (${L.minToTime(it.min)})`} onClick={() => toggleDone(it.id)}>{inner}</button>
+                    ) : it.kind === "task" ? (
+                      <button type="button" className={cls} data-min={it.min} onClick={() => c.setCardId(it.id)}>{inner}</button>
+                    ) : (
+                      <div className={cls} data-min={it.min} title={it.local || undefined}>{inner}</div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          ) : (
           <div className="dcc-rt-line" style={{ width: innerW, height: innerH }}>
-            <div className="dcc-rt-axis" style={{ left: PAD_X, width: span, top: axisY }} />
-            <div className="dcc-rt-axis-done" style={{ left: PAD_X, width: Math.max(0, Math.min(span, nowX - PAD_X)), top: axisY }} />
+            {periods.map(p => {
+              const from = p.from === range.start ? 0 : xOf(p.from);
+              const to = p.to === range.end ? innerW : xOf(p.to);
+              return (
+                <div key={p.key} className={`dcc-rt-period p-${p.key}`} style={{ left: from, width: to - from }} aria-hidden="true">
+                  {to - from >= 56 && <span>{p.icon} {p.label}</span>}
+                </div>
+              );
+            })}
+            <div className="dcc-rt-axis" style={{ left: padX, width: span, top: axisY }} />
+            <div className="dcc-rt-axis-done" style={{ left: padX, width: Math.max(0, Math.min(span, nowX - padX)), top: axisY }} />
             {hours.map(m => (
-              <div key={m} className="dcc-rt-tick" style={{ left: xOf(m), top: axisY - 5 }}><span>{L.minToTime(m >= 1440 ? 0 : m)}</span></div>
+              <div key={m} className="dcc-rt-tick" style={{ left: xOf(m), top: axisY - 5 }}>{(m - range.start) / 60 % labelEvery === 0 && <span>{String((m / 60) % 24).padStart(2, "0")}h</span>}</div>
             ))}
             {lanes.items.map(it => {
               const x = xOf(it.min);
               const past = it.min + L.BLOCK_MIN <= nowMin;
-              const cls = `dcc-rt-item k-${it.kind}${it.done ? " is-done" : ""}${past && it.kind === "routine" && !it.done ? " is-missed" : ""}${past ? " is-past" : ""}`;
+              const isNext = next && next.key === it.key;
+              const cls = `dcc-rt-item k-${it.kind}${it.done ? " is-done" : ""}${past && it.kind === "routine" && !it.done ? " is-missed" : ""}${past ? " is-past" : ""}${isNext ? " is-next" : ""}`;
               const above = it.side === "above";
               const cardTop = above ? axisY - STEM - (it.level + 1) * (CARD_H + V_GAP) + V_GAP : axisY + LABEL_H + it.level * (CARD_H + V_GAP);
               const stemTop = above ? cardTop + CARD_H : axisY;
               const stemH = above ? axisY - (cardTop + CARD_H) : cardTop - axisY;
-              const style = { left: x - CARD_W / 2, top: cardTop, width: CARD_W, height: CARD_H };
+              const style = { left: it.left, top: cardTop, width: cardW, height: CARD_H };
+              const badge = it.kind === "event" && evBadge(it) ? evBadge(it) : KIND_LABEL[it.kind];
               const label = `${L.minToTime(it.min)} ${KIND_LABEL[it.kind]}: ${it.title}${it.done ? " (feita)" : ""}`;
               const inner = (
                 <>
-                  <span className="dcc-rt-head"><span className="dcc-rt-time">{L.minToTime(it.min)}</span><span className="dcc-rt-kind">{it.kind === "event" && evBadge(it) ? evBadge(it) : KIND_LABEL[it.kind]}</span></span>
-                  <span className="dcc-rt-title" title={it.title}>{it.title}</span>
+                  <span className="dcc-rt-head">
+                    <span className="dcc-rt-ic" aria-hidden="true">{L.itemIcon(it.title, it.kind)}</span>
+                    <span className="dcc-rt-time">{L.minToTime(it.min)}</span>
+                    {it.done && <span className="dcc-rt-ok" aria-hidden="true"><Ic d="check" size={11} sw={3.5} /></span>}
+                  </span>
+                  <span className="dcc-rt-title">{it.title}</span>
                 </>
               );
+              const tip = `${label} · ${badge}${it.local ? " · " + it.local : ""}`;
               return (
                 <div key={it.key} className={`dcc-rt-mark k-${it.kind}${past ? " is-past" : ""}`}>
                   <span className="dcc-rt-stem" style={{ left: x - 1, top: stemTop, height: stemH }} />
-                  <span className={`dcc-rt-dot${it.done ? " is-done" : ""}`} style={{ left: x - 7, top: axisY - 5 }} data-min={it.min} />
+                  <span className={`dcc-rt-dot${it.done ? " is-done" : ""}`} style={{ left: x - 7, top: axisY - 7 }} data-min={it.min} />
                   {it.kind === "routine" ? (
-                    <div className={cls} style={style} aria-label={label} data-min={it.min}>
-                      <button type="button" className="dcc-rt-check" aria-pressed={it.done} aria-label={`${it.done ? "Desmarcar" : "Marcar como feita"} a rotina: ${it.title}`} onClick={() => toggleDone(it.id)}>{it.done && <Ic d="check" size={13} sw={3} />}</button>
-                      <span className="dcc-rt-body">{inner}</span>
-                    </div>
+                    <button type="button" className={cls} style={style} data-min={it.min} title={tip} aria-pressed={it.done} aria-label={`${it.done ? "Desmarcar" : "Marcar como feita"} a rotina: ${it.title} (${L.minToTime(it.min)})`} onClick={() => toggleDone(it.id)}>{inner}</button>
                   ) : it.kind === "task" ? (
-                    <button type="button" className={cls} style={style} aria-label={label} data-min={it.min} onClick={() => c.setCardId(it.id)}><span className="dcc-rt-body">{inner}</span></button>
+                    <button type="button" className={cls} style={style} data-min={it.min} title={tip} aria-label={label} onClick={() => c.setCardId(it.id)}>{inner}</button>
                   ) : (
-                    <div className={cls} style={style} aria-label={label} data-min={it.min} title={it.local || undefined}><span className="dcc-rt-body">{inner}</span></div>
+                    <div className={cls} style={style} data-min={it.min} title={tip} aria-label={label}>{inner}</div>
                   )}
                 </div>
               );
@@ -1243,8 +1333,10 @@ function RoutinesView({ c }) {
               <span>{L.minToTime(Math.floor(nowMin))}</span>
             </div>
           </div>
+          )}
         </div>
-        {items.timed.length === 0 && <div className="dcc-sub" style={{ marginTop: 10 }}>Nada com horário hoje. Crie uma rotina ao lado, ou defina um horário no prazo de uma tarefa.</div>}
+        {todays.length > 0 && <div className="dcc-sub dcc-rt-hint">Toque numa rotina para marcar como feita.</div>}
+        {items.timed.length === 0 && <div className="dcc-sub" style={{ marginTop: 10 }}>Nada com horário hoje. Crie uma rotina abaixo, ou defina um horário no prazo de uma tarefa.</div>}
       </section>
 
       <aside className="dcc-card dcc-rt-side" aria-labelledby="dcc-rt-side-h">
