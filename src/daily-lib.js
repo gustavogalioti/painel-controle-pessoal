@@ -20,11 +20,10 @@ export const isDone = t => getStatus(t) === "done";
 const nowISO = () => new Date().toISOString();
 
 // Onde a tarefa "mora" em relação ao dia `today`.
-// today | inbox | standby | future | stale | backlog | archive(concluída em outro dia)
+// today | standby | future | stale | backlog | archive(concluída em outro dia)
 export function bucketOf(t, today) {
   const s = getStatus(t);
   if (s === "done") return localDay(t.doneAt) === today ? "today" : "archive";
-  if (t.inbox && s === "todo") return "inbox"; // movida para outra coluna = já foi triada
   if (s === "standby") return "standby";
   const pd = t.plannedDate;
   if (pd) {
@@ -185,15 +184,6 @@ export function newEventTask(e, today) {
   };
 }
 
-// ── triagem de tarefas antigas ──
-// Pendentes sem tag, sem prazo e sem planejamento: típicas de captura rápida (Pedro/ChatGPT) anteriores à Caixa de Entrada.
-export const untriaged = tasks =>
-  tasks.filter(t => getStatus(t) === "todo" && !t.inbox && !(t.tags && t.tags.length) && !t.dueDate && !t.plannedDate)
-    .sort((a, b) => new Date(b.date) - new Date(a.date));
-
-export const moveToInbox = (tasks, ids) =>
-  tasks.map(t => (ids.includes(t.id) ? { ...t, inbox: true } : t));
-
 // Contadores do cabeçalho do Meu Dia — espelham as colunas do Kanban.
 // "Concluídas" conta só as concluídas hoje (o total histórico cresce sem parar e não diz nada sobre o dia).
 export function statusCounts(tasks, today) {
@@ -231,11 +221,10 @@ export function addUpdate(tasks, id, text, now = new Date()) {
   return upd(tasks, id, t => ({ ...t, updates: [...(t.updates || []), { text: clean, date: now.toLocaleString("pt-BR"), at: now.toISOString() }] }));
 }
 
-// dest: "inbox" (padrão) ou now|today|todo|doing
-export function newTask({ text, tag, due, dest = "inbox" }, today) {
+// dest: now|today|todo (padrão)|doing
+export function newTask({ text, tag, due, dest = "todo" }, today) {
   const t = newInboxTask({ text, tag, due });
-  if (dest === "inbox" || !MOVE_OPTIONS.includes(dest)) return t;
-  return moveToStatus([t], t.id, dest, today)[0];
+  return moveToStatus([t], t.id, MOVE_OPTIONS.includes(dest) ? dest : "todo", today)[0];
 }
 
 // ── aba Em Andamento: editar / remover atualizações, atividade recente ──

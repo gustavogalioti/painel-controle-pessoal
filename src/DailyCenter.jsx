@@ -107,8 +107,8 @@ function Empty({ title, children }) {
 
 // Captura rápida: só o texto é obrigatório; tag e prazo são opcionais
 const DEST_KEY = "dcc_capture_dest_v1"; // lembra o último destino escolhido (por dispositivo)
-const DEST_OPTIONS = [["inbox", "Caixa de entrada"], ...L.MOVE_OPTIONS.map(v => [v, L.STATUS_LABEL[v]])];
-const loadDest = () => { try { const v = localStorage.getItem(DEST_KEY); return DEST_OPTIONS.some(o => o[0] === v) ? v : "inbox"; } catch { return "inbox"; } };
+const DEST_OPTIONS = L.MOVE_OPTIONS.map(v => [v, L.STATUS_LABEL[v]]);
+const loadDest = () => { try { const v = localStorage.getItem(DEST_KEY); return DEST_OPTIONS.some(o => o[0] === v) ? v : "todo"; } catch { return "todo"; } };
 
 function CaptureCard({ tags, onSave, autoFocus, inline }) {
   const [dest, setDestState] = useState(loadDest);
@@ -153,9 +153,9 @@ function CaptureCard({ tags, onSave, autoFocus, inline }) {
             <button className="dcc-chip" type="button" onClick={() => setShowDue(true)}>Sem prazo definido</button>
           )}
         </div>
-        <button className="dcc-btn dcc-btn-ink" onClick={save}>{dest === "inbox" ? "Salvar na caixa de entrada" : `Adicionar em ${destLabel}`}</button>
+        <button className="dcc-btn dcc-btn-ink" onClick={save}>Adicionar em {destLabel}</button>
       </div>
-      <div className="dcc-capture-foot">{dest === "inbox" ? "Sem precisar organizar tudo na hora." : `A tarefa já entra em “${destLabel}”.`}</div>
+      <div className="dcc-capture-foot">A tarefa já entra em “{destLabel}”.</div>
     </section>
   );
 }
@@ -581,7 +581,6 @@ function ActionRow({ c, t, right, below }) {
   const due = dueLabel(t, c.today);
   const meta = [
     areaOf(t), t.estimatedMinutes ? L.fmtMin(t.estimatedMinutes) : null, evText(t) ? `🗓 ${evText(t)}` : null,
-    t.inbox && L.getStatus(t) === "todo" ? "na caixa de entrada" : null,
     t.plannedDate && t.plannedDate > c.today ? `planejada para ${shortDate(t.plannedDate)}` : null,
   ].filter(Boolean).join(" · ");
   return (
@@ -1005,7 +1004,7 @@ function OverviewTable({ c, rows, hideTag }) {
             onClick={() => open(t.id)} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(t.id); } }}>
             <td data-label="Tarefa">
               <span className="dcc-ov-title">{t.text}</span>
-              <span className="dcc-ov-sub">{[...(hideTag ? (t.tags || []).filter(x => !L.hasTag({ tags: [x] }, hideTag)) : areaOf(t) !== "Sem área" ? [areaOf(t)] : []), t.inbox && st === "todo" ? "caixa de entrada" : null, t.prio === "alta" ? "prioridade alta" : null].filter(Boolean).join(" · ")}</span>
+              <span className="dcc-ov-sub">{[...(hideTag ? (t.tags || []).filter(x => !L.hasTag({ tags: [x] }, hideTag)) : areaOf(t) !== "Sem área" ? [areaOf(t)] : []), t.prio === "alta" ? "prioridade alta" : null].filter(Boolean).join(" · ")}</span>
             </td>
             <td data-label="Status"><span className={`dcc-pill ${cls}`}>{label}</span></td>
             <td data-label="Última atualização">
@@ -1411,150 +1410,6 @@ function TaskCardModal({ c, id, onClose }) {
   );
 }
 
-// ─── Caixa de Entrada ────────────────────────────────────────────────────────
-function InboxItem({ c, t }) {
-  const [text, setText] = useState(t.text);
-  const [tag, setTag] = useState("");
-  const [date, setDate] = useState("");
-  const tmr = L.addDays(c.today, 1);
-  const commitText = () => { const v = text.trim(); if (v && v !== t.text) c.patch(t.id, { text: v }); else setText(t.text); };
-  const addTag = () => { const v = tag.trim(); if (v && !(t.tags || []).some(x => x.toLowerCase() === v.toLowerCase())) c.patch(t.id, { tags: [...(t.tags || []), v] }); setTag(""); };
-  return (
-    <div className="dcc-item">
-      <input value={text} onChange={e => setText(e.target.value)} onBlur={commitText} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} aria-label="Título da tarefa" style={{ fontWeight: 600 }} />
-      <div className="dcc-item-grid">
-        <div>
-          <label>Área / tag</label>
-          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 4 }}>
-            {(t.tags || []).map(x => <span key={x} className="dcc-pill dcc-pill-plan">{x}
-              <button className="dcc-ico" style={{ width: 16, height: 16 }} aria-label={`Remover tag ${x}`} onClick={() => c.patch(t.id, { tags: t.tags.filter(y => y !== x) })}><Ic d="x" size={10} /></button></span>)}
-          </div>
-          <input value={tag} list="dcc-tag-list-inbox" onChange={e => setTag(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); addTag(); } }} onBlur={addTag} placeholder="+ tag" aria-label="Adicionar tag" />
-          <datalist id="dcc-tag-list-inbox">{c.allTags.map(x => <option key={x} value={x} />)}</datalist>
-        </div>
-        <div>
-          <label>Prioridade</label>
-          <select value={t.prio || "normal"} onChange={e => c.patch(t.id, { prio: e.target.value })}>
-            <option value="alta">Alta</option><option value="normal">Normal</option><option value="baixa">Baixa</option>
-          </select>
-        </div>
-        <div>
-          <label>Prazo real</label>
-          <input type="date" value={t.dueDate ? String(t.dueDate).slice(0, 10) : ""} onChange={e => c.patch(t.id, { dueDate: e.target.value ? `${e.target.value}T23:59` : null })} />
-        </div>
-        <div>
-          <label>Agendar para</label>
-          <input type="date" value={date} min={tmr} onChange={e => setDate(e.target.value)} />
-        </div>
-      </div>
-      <div className="dcc-btn-row">
-        <button className="dcc-btn dcc-btn-primary" onClick={() => c.act.plan(t.id)}>Para hoje</button>
-        <button className="dcc-btn" onClick={() => c.act.moveTo(t.id, "now")}><Ic d="target" size={14} /> De agora</button>
-        <button className="dcc-btn" disabled={!date} onClick={() => c.act.defer(t.id, date)}>Agendar</button>
-        <button className="dcc-btn" onClick={() => c.act.organize(t.id)}>Organizado (sem data)</button>
-        <button className="dcc-btn" onClick={() => c.act.archive(t.id)}>Arquivar (Stand By)</button>
-        <button className="dcc-btn dcc-btn-danger" onClick={() => c.act.remove(t.id)}><Ic d="trash" size={14} /> Excluir</button>
-      </div>
-    </div>
-  );
-}
-
-// Triagem opt-in: traz pendências soltas antigas (ex.: criadas pelo Pedro/ChatGPT antes da Caixa) para a Caixa de Entrada
-function TriageModal({ c, onClose }) {
-  const list = useMemo(() => L.untriaged(c.tasks), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [sel, setSel] = useState(() => new Set(list.map(t => t.id)));
-  const toggle = id => setSel(p => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  return (
-    <Sheet title="Triagem de tarefas antigas" onClose={onClose} footer={<>
-      <button className="dcc-btn" onClick={onClose}>Cancelar</button>
-      <button className="dcc-btn dcc-btn-primary" disabled={sel.size === 0} onClick={() => { c.act.moveToInbox([...sel]); onClose(); }}>Mover {sel.size} para a Caixa de Entrada</button>
-    </>}>
-      <div className="dcc-sub" style={{ marginBottom: 10 }}>Pendências sem tag, sem prazo e sem planejamento. Nada é apagado ou alterado além de ir para a Caixa — de lá você decide uma a uma. Desmarque o que quiser deixar onde está.</div>
-      <div className="dcc-btn-row" style={{ marginBottom: 8 }}>
-        <button className="dcc-btn" onClick={() => setSel(new Set(list.map(t => t.id)))}>Marcar todas</button>
-        <button className="dcc-btn" onClick={() => setSel(new Set())}>Desmarcar todas</button>
-      </div>
-      {list.map(t => (
-        <label key={t.id} className="dcc-plan-row" style={{ display: "flex", gap: 10, alignItems: "center", cursor: "pointer" }}>
-          <input type="checkbox" checked={sel.has(t.id)} onChange={() => toggle(t.id)} />
-          <span style={{ flex: 1 }}>{t.text}<span className="dcc-sub"> · criada em {shortDate(L.localDay(t.date))}</span></span>
-        </label>
-      ))}
-    </Sheet>
-  );
-}
-
-function InboxView({ c }) {
-  const items = c.tasks.filter(t => L.bucketOf(t, c.today) === "inbox").sort((a, b) => new Date(b.date) - new Date(a.date));
-  const loose = L.untriaged(c.tasks).length;
-  const [triage, setTriage] = useState(false);
-  return (
-    <>
-      <CaptureCard tags={c.allTags} onSave={c.act.capture} />
-      {loose > 0 && (
-        <div className="dcc-card" style={{ display: "flex", gap: 12, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
-          <span><b>{loose} {loose === 1 ? "pendência solta" : "pendências soltas"}</b> <span className="dcc-sub">(sem tag, prazo ou plano) em “Todas as Tarefas”.</span></span>
-          <button className="dcc-btn" onClick={() => setTriage(true)}>Triar tarefas antigas</button>
-        </div>
-      )}
-      {triage && <TriageModal c={c} onClose={() => setTriage(false)} />}
-      <div className="dcc-sec-head"><h2 style={{ fontSize: 18, color: "var(--d-navy)", margin: 0 }}>A organizar</h2><span className="dcc-pill dcc-pill-neutral">{items.length}</span></div>
-      <div className="dcc-sub" style={{ marginBottom: 12 }}>Capture agora, decida depois: para hoje, outro dia, ou arquive.</div>
-      {items.length === 0
-        ? <div className="dcc-card"><Empty title="Caixa de entrada vazia.">Tudo organizado por aqui.</Empty></div>
-        : items.map(t => <InboxItem key={t.id} c={c} t={t} />)}
-    </>
-  );
-}
-
-// ─── Próximos Dias ───────────────────────────────────────────────────────────
-function FutureRow({ c, t, label }) {
-  const due = dueLabel(t, c.today);
-  return (
-    <div className="dcc-item" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-      <div style={{ flex: 1, minWidth: 180 }}>
-        <div className="dcc-li-title"><button onClick={() => c.setEditId(t.id)}>{t.text}</button></div>
-        <div className="dcc-li-meta">{[areaOf(t), t.estimatedMinutes ? L.fmtMin(t.estimatedMinutes) : null, PRIO_SHORT[t.prio]].filter(Boolean).join(" · ")}{due && <> · <span className={due.late ? "dcc-due-late" : ""}>{due.text}</span></>}{label && <> · {label}</>}</div>
-      </div>
-      <input type="date" value={t.plannedDate || ""} min={L.addDays(c.today, 1)} aria-label={`Reagendar: ${t.text}`} style={{ width: 150 }}
-        onChange={e => e.target.value && c.act.defer(t.id, e.target.value)} />
-      <button className="dcc-btn" onClick={() => c.act.plan(t.id)}>Trazer para hoje</button>
-    </div>
-  );
-}
-
-function UpcomingView({ c }) {
-  const future = c.tasks.filter(t => L.bucketOf(t, c.today) === "future");
-  const groups = {};
-  future.forEach(t => { (groups[t.plannedDate] = groups[t.plannedDate] || []).push(t); });
-  const days = Object.keys(groups).sort();
-  const dueSoon = c.tasks.filter(t => ["backlog", "stale"].includes(L.bucketOf(t, c.today)) && t.dueDate && L.localDay(t.dueDate) > c.today)
-    .sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
-  const tmr = L.addDays(c.today, 1);
-  const label = d => d === tmr ? `Amanhã · ${shortDate(d)}` : longDate(d);
-  return (
-    <>
-      <div className="dcc-card" style={{ marginBottom: 6 }}>
-        <div className="dcc-sec-head"><h2>Próximos dias</h2><span className="dcc-pill dcc-pill-neutral">{future.length} planejadas</span></div>
-        <div className="dcc-sub">Tarefas planejadas para outros dias. Reagende pela data ou traga para hoje.</div>
-      </div>
-      {days.length === 0 && <div className="dcc-card"><Empty title="Nada planejado para os próximos dias.">Use “Adiar para amanhã” ou “Agendar” para distribuir sua semana.</Empty></div>}
-      {days.map(d => (
-        <div key={d}>
-          <div className="dcc-group-title"><span>{label(d)}</span><span>{groups[d].length}</span></div>
-          {groups[d].map(t => <FutureRow key={t.id} c={c} t={t} />)}
-        </div>
-      ))}
-      {dueSoon.length > 0 && (
-        <>
-          <div className="dcc-group-title"><span>Prazos chegando (sem dia planejado)</span><span>{dueSoon.length}</span></div>
-          {dueSoon.slice(0, 15).map(t => <FutureRow key={t.id} c={c} t={t} />)}
-        </>
-      )}
-    </>
-  );
-}
-
 // ─── Histórico e Produtividade ───────────────────────────────────────────────
 function HistoryView({ c }) {
   const [week, setWeek] = useState(0);
@@ -1661,7 +1516,7 @@ function PlanModal({ c, onClose }) {
   const cands = useMemo(() => {
     const att = new Set(L.needsAttention(tasks, today).map(t => t.id));
     const rank = t => (L.bucketOf(t, today) === "today" ? 0 : att.has(t.id) ? 1 : 2);
-    return tasks.filter(t => !L.isDone(t) && ["today", "stale", "backlog", "inbox"].includes(L.bucketOf(t, today)))
+    return tasks.filter(t => !L.isDone(t) && ["today", "stale", "backlog"].includes(L.bucketOf(t, today)))
       .sort((a, b) => rank(a) - rank(b) || new Date(b.date) - new Date(a.date));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1741,7 +1596,6 @@ function PlanModal({ c, onClose }) {
             <div className="dcc-plan-head">
               <label><input type="checkbox" checked={s.plan} onChange={() => togglePlan(t.id)} /> <span>{t.text}</span></label>
               {late && <span className="dcc-pill dcc-pill-doing">atenção</span>}
-              {L.bucketOf(t, today) === "inbox" && <span className="dcc-pill dcc-pill-neutral">caixa de entrada</span>}
               {L.getStatus(t) !== "doing" && <button className="dcc-star" aria-pressed={s.now} onClick={() => toggleNow(t.id)}>{s.now ? "⚡ De agora" : "⚡ Marcar De agora"}</button>}
             </div>
             {s.plan && (
@@ -1874,7 +1728,7 @@ function CloseModal({ c, onClose }) {
 function Picker({ c, onClose }) {
   const [q, setQ] = useState("");
   const ql = q.trim().toLowerCase();
-  const list = c.tasks.filter(t => !L.isDone(t) && L.getStatus(t) !== "now" && ["today", "stale", "backlog", "inbox", "future"].includes(L.bucketOf(t, c.today))
+  const list = c.tasks.filter(t => !L.isDone(t) && L.getStatus(t) !== "now" && ["today", "stale", "backlog", "future"].includes(L.bucketOf(t, c.today))
     && (!ql || t.text.toLowerCase().includes(ql) || (t.tags || []).some(x => x.toLowerCase().includes(ql))))
     .sort((a, b) => (L.bucketOf(a, c.today) === "today" ? 0 : 1) - (L.bucketOf(b, c.today) === "today" ? 0 : 1) || new Date(b.date) - new Date(a.date)).slice(0, 40);
   return (
@@ -1892,7 +1746,7 @@ function Picker({ c, onClose }) {
 }
 
 // ─── contêiner ───────────────────────────────────────────────────────────────
-const TABS = [["day", "Meu Dia"], ["doing", "Em Andamento"], ["overview", "Visão Geral"], ["onepager", "One Pager"], ["routines", "Rotinas"], ["inbox", "Caixa de Entrada"], ["upcoming", "Próximos Dias"], ["all", "Todas as Tarefas"], ["history", "Histórico"]];
+const TABS = [["day", "Meu Dia"], ["doing", "Em Andamento"], ["overview", "Visão Geral"], ["onepager", "One Pager"], ["routines", "Rotinas"], ["all", "Todas as Tarefas"], ["history", "Histórico"]];
 
 function DailyCenterInner({ tasks, setTasks, board, synced, sync, ui }) {
   const { useKV } = ui;
@@ -1979,15 +1833,10 @@ function DailyCenterInner({ tasks, setTasks, board, synced, sync, ui }) {
       mutate(p => [t, ...p]);
       flash("Tarefa criada a partir do compromisso.", () => mutate(p => p.filter(x => x.id !== t.id)));
     },
-    moveToInbox: ids => {
-      const olds = tasksRef.current.filter(t => ids.includes(t.id));
-      mutate(p => L.moveToInbox(p, ids));
-      flash(`${ids.length} ${ids.length === 1 ? "tarefa movida" : "tarefas movidas"} para a Caixa de Entrada.`, () => mutate(p => olds.reduce((acc, o) => L.restoreTask(acc, o), p)));
-    },
     capture: ({ text, tag, due, dest }) => {
       const t = L.newTask({ text, tag, due, dest }, today);
       mutate(p => [t, ...p]);
-      flash(t.inbox ? "Salva na Caixa de Entrada." : `Adicionada em ${L.STATUS_LABEL[t.status]}.`, () => mutate(p => p.filter(x => x.id !== t.id)));
+      flash(`Adicionada em ${L.STATUS_LABEL[t.status]}.`, () => mutate(p => p.filter(x => x.id !== t.id)));
     },
     moveTo: (id, status) => {
       const old = byId(id); if (!old || L.getStatus(old) === status) return;
@@ -2012,7 +1861,6 @@ function DailyCenterInner({ tasks, setTasks, board, synced, sync, ui }) {
   const summary = L.daySummary(tasks, today);
   const counts = L.statusCounts(tasks, today);
   const nowTasks = sortActions(tasks.filter(t => L.getStatus(t) === "now"), "prio", today);
-  const inboxCount = tasks.filter(t => L.bucketOf(t, today) === "inbox").length;
   const doingCount = counts.doing;
   const agenda = useAgenda(today, events, ui);
   const prevKey = Object.keys(reviews || {}).filter(k => k < today && reviews[k].firstTomorrow && L.addDays(k, 3) >= today).sort().pop();
@@ -2032,11 +1880,11 @@ function DailyCenterInner({ tasks, setTasks, board, synced, sync, ui }) {
       <div className="dcc-tabs" role="tablist" aria-label="Visões de tarefas">
         {TABS.map(([id, label]) => (
           <button key={id} role="tab" aria-selected={view === id} className="dcc-tab" onClick={() => setView(id)}>
-            {label}{id === "inbox" && inboxCount > 0 && <span className="dcc-count">{inboxCount}</span>}{id === "doing" && doingCount > 0 && <span className="dcc-count">{doingCount}</span>}
+            {label}{id === "doing" && doingCount > 0 && <span className="dcc-count">{doingCount}</span>}
           </button>
         ))}
         <span className="dcc-spacer" />
-        {view !== "day" && view !== "inbox" && (
+        {view !== "day" && (
           <button className="dcc-btn dcc-btn-primary" onClick={() => setCapOpen(true)}><Ic d="plus" size={14} /> Adicionar tarefa</button>
         )}
       </div>
@@ -2055,8 +1903,6 @@ function DailyCenterInner({ tasks, setTasks, board, synced, sync, ui }) {
       {view === "overview" && <OverviewView c={c} />}
       {view === "onepager" && <OnePagerView c={c} />}
       {view === "routines" && <RoutinesView c={c} />}
-      {view === "inbox" && <InboxView c={c} />}
-      {view === "upcoming" && <UpcomingView c={c} />}
       {view === "all" && board}
       {view === "history" && <HistoryView c={c} />}
 
