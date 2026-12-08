@@ -360,25 +360,24 @@ export function dayItems({ routines, events, tasks, dateStr }) {
   return { timed, allDay };
 }
 
-// Colunas para itens que se sobrepõem na régua (como numa agenda): cada item recebe col e cols (do seu grupo).
-export function layoutColumns(items, blockMin = BLOCK_MIN) {
+// Faixas para a linha do tempo HORIZONTAL: cada item vira um cartão centrado no seu horário, acima ou abaixo da linha.
+// Cartões que se tocariam vão para outra faixa. Ordem das faixas: acima 0, abaixo 0, acima 1, abaixo 1…
+// Devolve os itens com { side: "above"|"below", level } e quantos níveis há de cada lado.
+export function layoutLanes(items, { pxPerMin = 2.4, cardPx = 168, gap = 8 } = {}) {
+  const ends = []; // borda direita (px) do último cartão de cada faixa
   const out = items.map(i => ({ ...i }));
-  let group = [], groupEnd = -1, colEnds = [];
-  const flush = () => { const n = colEnds.length; group.forEach(i => { i.cols = n; }); group = []; colEnds = []; groupEnd = -1; };
-  out.forEach(item => {
-    if (group.length && item.min >= groupEnd) flush();
-    let col = colEnds.findIndex(end => end <= item.min);
-    if (col === -1) { col = colEnds.length; colEnds.push(0); }
-    colEnds[col] = item.min + blockMin;
-    item.col = col;
-    groupEnd = Math.max(groupEnd, item.min + blockMin);
-    group.push(item);
+  out.forEach(it => {
+    const x = it.min * pxPerMin;
+    let idx = ends.findIndex(e => e <= x - cardPx / 2 - gap);
+    if (idx === -1) { idx = ends.length; ends.push(-Infinity); }
+    ends[idx] = x + cardPx / 2;
+    it.side = idx % 2 === 0 ? "above" : "below";
+    it.level = Math.floor(idx / 2);
   });
-  flush();
-  return out;
+  return { items: out, above: Math.ceil(ends.length / 2), below: Math.floor(ends.length / 2) };
 }
 
-// Faixa visível da régua, alinhada em horas cheias: padrão 06:00–23:00, ampliada para caber itens e o "agora".
+// Faixa visível da linha do tempo, alinhada em horas cheias: padrão 06:00–23:00, ampliada para caber itens e o "agora".
 export function timelineRange(items, nowMin, { defStart = 6 * 60, defEnd = 23 * 60 } = {}) {
   const mins = items.map(i => i.min);
   const first = Math.min(defStart, nowMin ?? defStart, ...(mins.length ? [Math.min(...mins)] : []));

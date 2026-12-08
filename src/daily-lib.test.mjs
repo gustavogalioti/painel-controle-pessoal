@@ -203,13 +203,21 @@ assert.deepEqual(di.timed.map(i => `${i.kind}:${L.minToTime(i.min)}`), ["routine
 assert.deepEqual(di.allDay.map(i => i.title), ["Feriado"], "compromisso sem hora vai para 'dia todo'");
 assert.equal(L.dayItems({ routines: null, events: null, tasks: null, dateStr: D }).timed.length, 0);
 
-// colunas para itens sobrepostos (bloco de 30 min)
+// faixas da linha do tempo horizontal (cartão de 168px centrado no horário, 2,4 px/min)
 const mkI = (min, k) => ({ key: k, min });
-let lay = L.layoutColumns([mkI(540, "a"), mkI(540, "b"), mkI(555, "c"), mkI(600, "d")]);
-assert.deepEqual(lay.map(i => [i.key, i.col, i.cols]), [["a", 0, 3], ["b", 1, 3], ["c", 2, 3], ["d", 0, 1]], "a/b/c se sobrepõem (3 colunas); d fica sozinho");
-lay = L.layoutColumns([mkI(540, "a"), mkI(570, "b")]);
-assert.deepEqual(lay.map(i => [i.col, i.cols]), [[0, 1], [0, 1]], "encostados (09:00 e 09:30) não se sobrepõem");
-assert.deepEqual(L.layoutColumns([]), []);
+let lanes = L.layoutLanes([mkI(540, "a"), mkI(540, "b"), mkI(545, "c"), mkI(700, "d")]);
+assert.deepEqual(lanes.items.map(i => [i.key, i.side, i.level]), [["a", "above", 0], ["b", "below", 0], ["c", "above", 1], ["d", "above", 0]], "a/b/c se tocam → 3 faixas; d está longe e volta para a faixa de cima");
+assert.deepEqual([lanes.above, lanes.below], [2, 1]);
+lanes = L.layoutLanes([mkI(540, "a"), mkI(540 + 75, "b")]);
+assert.deepEqual(lanes.items.map(i => [i.side, i.level]), [["above", 0], ["above", 0]], "75 min × 2,4px = 180px: cabem na mesma faixa, com respiro de 8px");
+lanes = L.layoutLanes([mkI(540, "a"), mkI(540 + 70, "b")]);
+assert.deepEqual(lanes.items.map(i => [i.side, i.level]), [["above", 0], ["below", 0]], "70 min = 168px: cartões encostariam sem respiro → outra faixa");
+lanes = L.layoutLanes([mkI(540, "a"), mkI(540 + 60, "b")]);
+assert.deepEqual(lanes.items.map(i => [i.side, i.level]), [["above", 0], ["below", 0]], "60 min = 144px < 168px: cartões se tocariam → outra faixa");
+assert.deepEqual(L.layoutLanes([]), { items: [], above: 0, below: 0 });
+assert.deepEqual(L.layoutLanes([mkI(0, "x")]).items[0].side, "above");
+// o tamanho do cartão e a escala mudam o resultado (parâmetros respeitados)
+assert.deepEqual(L.layoutLanes([mkI(540, "a"), mkI(570, "b")], { pxPerMin: 10, cardPx: 100 }).items.map(i => i.side), ["above", "above"], "30 min × 10px = 300px: cabem na mesma faixa");
 
 // faixa visível
 assert.deepEqual(L.timelineRange([], 600), { start: 360, end: 1380 }, "padrão 06–23");
