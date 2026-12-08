@@ -1086,6 +1086,175 @@ function OnePagerView({ c }) {
   );
 }
 
+// ─── Aba Rotinas ─────────────────────────────────────────────────────────────
+// Tarefas recorrentes (dias da semana + horário) numa régua de horas do dia, junto com os compromissos da agenda
+// e as tarefas que têm horário definido. Uma linha vermelha marca o "agora" e acompanha o relógio.
+const PX_MIN = 1.6; // px por minuto na régua (30 min = 48 px)
+const KIND_LABEL = { routine: "Rotina", event: "Compromisso", task: "Tarefa" };
+const nowMinutes = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
+
+function RoutineForm({ initial, onSave, onCancel }) {
+  const [title, setTitle] = useState(initial ? initial.title : "");
+  const [time, setTime] = useState(initial ? initial.time : "");
+  const [days, setDays] = useState(initial ? initial.days : [1, 2, 3, 4, 5]);
+  const [err, setErr] = useState("");
+  const titleRef = useRef(null);
+  useEffect(() => { if (titleRef.current) titleRef.current.focus(); }, []);
+  const toggle = d => setDays(p => (p.includes(d) ? p.filter(x => x !== d) : [...p, d]));
+  const submit = () => {
+    const r = L.newRoutine({ title, time, days });
+    if (!r) { setErr("Informe o título, o horário e ao menos um dia da semana."); return; }
+    onSave({ title: r.title, time: r.time, days: r.days });
+  };
+  const presets = [["Todos os dias", [0, 1, 2, 3, 4, 5, 6]], ["Dias úteis", [1, 2, 3, 4, 5]], ["Fins de semana", [0, 6]]];
+  return (
+    <form className="dcc-rt-form" onSubmit={e => { e.preventDefault(); submit(); }} aria-label={initial ? "Editar rotina" : "Nova rotina"}>
+      <div className="dcc-field">
+        <label htmlFor="rt-title">Rotina</label>
+        <input id="rt-title" ref={titleRef} value={title} onChange={e => setTitle(e.target.value)} placeholder="Ex.: Academia, revisar e-mails, tomar remédio…" />
+      </div>
+      <div className="dcc-field">
+        <label htmlFor="rt-time">Horário</label>
+        <input id="rt-time" type="time" value={time} onChange={e => setTime(e.target.value)} style={{ maxWidth: 160 }} />
+      </div>
+      <div className="dcc-field">
+        <span className="dcc-label">Repete em</span>
+        <div className="dcc-rt-days" role="group" aria-label="Dias da semana">
+          {L.WEEKDAYS.map(([letter, short, full], d) => (
+            <button key={d} type="button" className="dcc-rt-day" aria-pressed={days.includes(d)} aria-label={full} title={full} onClick={() => toggle(d)}>{letter}</button>
+          ))}
+        </div>
+        <div className="dcc-btn-row" style={{ marginTop: 8 }}>
+          {presets.map(([label, ds]) => <button key={label} type="button" className="dcc-btn" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setDays(ds)}>{label}</button>)}
+        </div>
+      </div>
+      {err && <div className="dcc-banner" role="alert" style={{ marginBottom: 10 }}>{err}</div>}
+      <div className="dcc-btn-row">
+        <button type="submit" className="dcc-btn dcc-btn-primary">{initial ? "Salvar rotina" : "Adicionar rotina"}</button>
+        <button type="button" className="dcc-btn" onClick={onCancel}>Cancelar</button>
+      </div>
+    </form>
+  );
+}
+
+function RoutinesView({ c }) {
+  const [saved, setSaved] = c.useKV("routines_v1", []);
+  const routines = Array.isArray(saved) ? saved : [];
+  const [nowMin, setNowMin] = useState(nowMinutes);
+  const [editing, setEditing] = useState(null); // null | "new" | id
+  const scrollRef = useRef(null);
+
+  useEffect(() => { const id = setInterval(() => setNowMin(nowMinutes()), 15000); return () => clearInterval(id); }, []);
+
+  const items = L.dayItems({ routines, events: c.agenda.events, tasks: c.tasks, dateStr: c.today });
+  const laid = L.layoutColumns(items.timed);
+  const range = L.timelineRange(items.timed, nowMin);
+  const height = (range.end - range.start) * PX_MIN;
+  const hours = []; for (let m = range.start; m <= range.end; m += 60) hours.push(m);
+  const nowTop = (nowMin - range.start) * PX_MIN;
+  const todays = L.routinesFor(routines, c.today);
+  const doneToday = todays.filter(r => L.isRoutineDone(r, c.today)).length;
+
+  const goNow = () => { const el = scrollRef.current; if (el) el.scrollTop = Math.max(0, nowTop - el.clientHeight / 3); };
+  useEffect(() => { goNow(); }, []); // eslint-disable-line react-hooks/exhaustive-deps — só ao abrir a aba
+
+  const save = patch => {
+    if (editing === "new") setSaved(prev => [{ ...L.newRoutine(patch), }, ...(Array.isArray(prev) ? prev : [])]);
+    else setSaved(prev => (Array.isArray(prev) ? prev : []).map(r => (r.id === editing ? { ...r, ...patch } : r)));
+    c.flash(editing === "new" ? "Rotina adicionada." : "Rotina atualizada.");
+    setEditing(null);
+  };
+  const remove = r => {
+    setSaved(prev => (Array.isArray(prev) ? prev : []).filter(x => x.id !== r.id));
+    c.flash("Rotina excluída.", () => setSaved(prev => { const p = Array.isArray(prev) ? prev : []; return p.some(x => x.id === r.id) ? p : [r, ...p]; }));
+    if (editing === r.id) setEditing(null);
+  };
+  const toggleDone = id => setSaved(prev => L.toggleRoutineDone(Array.isArray(prev) ? prev : [], id, c.today));
+  const sorted = [...routines].sort((a, b) => (L.timeToMin(a.time) ?? 9999) - (L.timeToMin(b.time) ?? 9999) || String(a.title).localeCompare(String(b.title), "pt-BR"));
+  const editingRoutine = editing && editing !== "new" ? routines.find(r => r.id === editing) : null;
+
+  return (
+    <div className="dcc-rt">
+      <section className="dcc-card dcc-rt-main" aria-labelledby="dcc-rt-h">
+        <div className="dcc-sec-head">
+          <h2 id="dcc-rt-h">Hoje · {longDate(c.today)}</h2>
+          <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            {todays.length > 0 && <span className="dcc-pill dcc-pill-ok">{doneToday}/{todays.length} rotinas feitas</span>}
+            <button className="dcc-btn" style={{ padding: "3px 10px" }} onClick={goNow}><Ic d="clock" size={13} /> Ir para agora</button>
+          </span>
+        </div>
+        <div className="dcc-rt-legend" aria-hidden="true">
+          <span><i className="k-routine" /> Rotina</span><span><i className="k-event" /> Compromisso (agenda)</span><span><i className="k-task" /> Tarefa com horário</span>
+        </div>
+        {items.allDay.length > 0 && (
+          <div className="dcc-rt-allday" aria-label="Compromissos de dia todo">
+            <b>Dia todo</b> {items.allDay.map(e => <span key={e.key} className="dcc-pill dcc-pill-neutral">{e.title}</span>)}
+          </div>
+        )}
+        <div className="dcc-rt-scroll" ref={scrollRef}>
+          <div className="dcc-rt-ruler" style={{ height }}>
+            {hours.map(m => (
+              <div key={m} className="dcc-rt-hour" style={{ top: (m - range.start) * PX_MIN }}><span>{L.minToTime(m % 1440 === 0 && m > 0 ? 0 : m)}</span></div>
+            ))}
+            <div className="dcc-rt-track">
+              {laid.map(it => {
+                const past = it.min + L.BLOCK_MIN <= nowMin;
+                const cls = `dcc-rt-item k-${it.kind}${it.done ? " is-done" : ""}${past && it.kind === "routine" && !it.done ? " is-missed" : ""}${past ? " is-past" : ""}`;
+                const style = { top: (it.min - range.start) * PX_MIN, left: `${(it.col / it.cols) * 100}%`, width: `calc(${100 / it.cols}% - 6px)` };
+                const label = `${L.minToTime(it.min)} ${KIND_LABEL[it.kind]}: ${it.title}${it.done ? " (feita)" : ""}`;
+                const inner = (
+                  <>
+                    <span className="dcc-rt-time">{L.minToTime(it.min)}</span>
+                    <span className="dcc-rt-title">{it.title}</span>
+                    <span className="dcc-rt-kind">{it.kind === "event" && evBadge(it) ? evBadge(it) : KIND_LABEL[it.kind]}</span>
+                  </>
+                );
+                if (it.kind === "routine") return (
+                  <div key={it.key} className={cls} style={style} aria-label={label}>
+                    <button type="button" className="dcc-rt-check" aria-pressed={it.done} aria-label={`${it.done ? "Desmarcar" : "Marcar como feita"} a rotina: ${it.title}`} onClick={() => toggleDone(it.id)}>{it.done && <Ic d="check" size={13} sw={3} />}</button>
+                    {inner}
+                  </div>
+                );
+                if (it.kind === "task") return <button key={it.key} type="button" className={cls} style={style} aria-label={label} onClick={() => c.setCardId(it.id)}>{inner}</button>;
+                return <div key={it.key} className={cls} style={style} aria-label={label} title={it.local || undefined}>{inner}</div>;
+              })}
+            </div>
+            <div className="dcc-rt-now" style={{ top: nowTop }} role="separator" aria-label={`Agora, ${L.minToTime(Math.floor(nowMin))}`}>
+              <span>{L.minToTime(Math.floor(nowMin))}</span>
+            </div>
+          </div>
+        </div>
+        {items.timed.length === 0 && <div className="dcc-sub" style={{ marginTop: 10 }}>Nada com horário hoje. Crie uma rotina ao lado, ou defina um horário no prazo de uma tarefa.</div>}
+      </section>
+
+      <aside className="dcc-card dcc-rt-side" aria-labelledby="dcc-rt-side-h">
+        <div className="dcc-sec-head">
+          <h2 id="dcc-rt-side-h">Minhas rotinas</h2>
+          <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <span className="dcc-pill dcc-pill-neutral">{routines.length}</span>
+            {editing === null && <button className="dcc-btn dcc-btn-primary" style={{ padding: "4px 12px" }} onClick={() => setEditing("new")}><Ic d="plus" size={13} /> Nova rotina</button>}
+          </span>
+        </div>
+        <div className="dcc-sub">Tarefas que se repetem nos dias que você escolher, no horário definido.</div>
+        {editing !== null && (
+          <RoutineForm key={editing} initial={editingRoutine} onSave={save} onCancel={() => setEditing(null)} />
+        )}
+        {routines.length === 0 && editing === null && <Empty title="Nenhuma rotina ainda.">Toque em “Nova rotina” para criar a primeira.</Empty>}
+        <ul className="dcc-rt-list">
+          {sorted.map(r => (
+            <li key={r.id} className={editing === r.id ? "is-editing" : ""}>
+              <span className="dcc-rt-list-time">{r.time}</span>
+              <span className="dcc-rt-list-main"><b>{r.title}</b><small>{L.daysLabel(r.days)}</small></span>
+              <button className="dcc-ico" title="Editar rotina" aria-label={`Editar rotina: ${r.title}`} onClick={() => setEditing(r.id)}><Ic d="edit" size={14} /></button>
+              <button className="dcc-ico" title="Excluir rotina" aria-label={`Excluir rotina: ${r.title}`} onClick={() => remove(r)}><Ic d="trash" size={14} /></button>
+            </li>
+          ))}
+        </ul>
+      </aside>
+    </div>
+  );
+}
+
 // Card da tarefa (aberto pela Visão Geral e pelo One Pager): status, próxima ação, passos e atualizações num lugar só
 function TaskCardModal({ c, id, onClose }) {
   const t = c.tasks.find(x => x.id === id);
@@ -1611,7 +1780,7 @@ function Picker({ c, onClose }) {
 }
 
 // ─── contêiner ───────────────────────────────────────────────────────────────
-const TABS = [["day", "Meu Dia"], ["doing", "Em Andamento"], ["overview", "Visão Geral"], ["onepager", "One Pager"], ["inbox", "Caixa de Entrada"], ["upcoming", "Próximos Dias"], ["all", "Todas as Tarefas"], ["history", "Histórico"]];
+const TABS = [["day", "Meu Dia"], ["doing", "Em Andamento"], ["overview", "Visão Geral"], ["onepager", "One Pager"], ["routines", "Rotinas"], ["inbox", "Caixa de Entrada"], ["upcoming", "Próximos Dias"], ["all", "Todas as Tarefas"], ["history", "Histórico"]];
 
 function DailyCenterInner({ tasks, setTasks, board, synced, sync, ui }) {
   const { useKV } = ui;
@@ -1773,6 +1942,7 @@ function DailyCenterInner({ tasks, setTasks, board, synced, sync, ui }) {
       {view === "doing" && <DoingView c={c} />}
       {view === "overview" && <OverviewView c={c} />}
       {view === "onepager" && <OnePagerView c={c} />}
+      {view === "routines" && <RoutinesView c={c} />}
       {view === "inbox" && <InboxView c={c} />}
       {view === "upcoming" && <UpcomingView c={c} />}
       {view === "all" && board}

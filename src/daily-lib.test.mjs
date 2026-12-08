@@ -153,6 +153,70 @@ assert.equal(L.pickDefaultTag(["Pessoal", "C2LZ"], "c2"), "C2LZ", "sem exato, us
 assert.equal(L.pickDefaultTag(["Estudos"], "Pessoal"), "Pessoal", "sem nenhuma, mantém o nome desejado");
 assert.equal(L.pickDefaultTag([], "C2"), "C2");
 
+// ── rotinas / régua do dia ──
+assert.equal(L.timeToMin("08:30"), 510); assert.equal(L.timeToMin("0:05"), 5); assert.equal(L.timeToMin("23:59"), 1439);
+assert.equal(L.timeToMin("24:00"), null); assert.equal(L.timeToMin("8h30"), null); assert.equal(L.timeToMin(""), null); assert.equal(L.timeToMin(undefined), null);
+assert.equal(L.minToTime(510), "08:30"); assert.equal(L.minToTime(5), "00:05");
+assert.equal(L.weekdayOf("2026-12-08"), 2, "08/12/2026 é terça");
+assert.equal(L.weekdayOf("2026-12-06"), 0, "06/12/2026 é domingo");
+
+// criar rotina valida os campos
+assert.equal(L.newRoutine({ title: "  ", time: "08:00", days: [1] }), null, "sem título");
+assert.equal(L.newRoutine({ title: "x", time: "", days: [1] }), null, "sem horário");
+assert.equal(L.newRoutine({ title: "x", time: "08:00", days: [] }), null, "sem dias");
+const rt = L.newRoutine({ title: " Academia ", time: "6:30", days: [5, 1, 1, 3, 9] });
+assert.equal(rt.title, "Academia"); assert.equal(rt.time, "06:30"); assert.deepEqual(rt.days, [1, 3, 5], "ordena, remove repetidos e inválidos");
+assert.deepEqual(rt.doneDates, []);
+
+// rotinas do dia: só nos dias escolhidos, ordenadas por horário
+const R = [{ id: 1, title: "B", time: "09:00", days: [2] }, { id: 2, title: "A", time: "07:00", days: [2, 3] }, { id: 3, title: "C", time: "08:00", days: [0, 6] }, { id: 4, title: "D", time: "xx", days: [2] }];
+assert.deepEqual(L.routinesFor(R, "2026-12-08").map(r => r.id), [2, 1], "terça: 07:00 antes de 09:00; ignora horário inválido e outros dias");
+assert.deepEqual(L.routinesFor(R, "2026-12-09").map(r => r.id), [2], "quarta");
+assert.deepEqual(L.routinesFor(null, "2026-12-08"), []);
+
+// feita por dia (não vaza para outros dias) e limite de histórico
+let R2 = L.toggleRoutineDone(R, 1, "2026-12-08");
+assert.equal(L.isRoutineDone(R2.find(r => r.id === 1), "2026-12-08"), true);
+assert.equal(L.isRoutineDone(R2.find(r => r.id === 1), "2026-12-15"), false, "outro dia segue pendente");
+assert.equal(L.isRoutineDone(L.toggleRoutineDone(R2, 1, "2026-12-08").find(r => r.id === 1), "2026-12-08"), false, "desmarcar");
+let many = [{ id: 1, title: "x", time: "08:00", days: [1], doneDates: Array.from({ length: 95 }, (_, i) => `2026-01-${String(i % 28 + 1).padStart(2, "0")}-${i}`) }];
+assert.equal(L.toggleRoutineDone(many, 1, "2026-12-08")[0].doneDates.length, 90);
+
+// rótulo dos dias
+assert.equal(L.daysLabel([0, 1, 2, 3, 4, 5, 6]), "Todos os dias"); assert.equal(L.daysLabel([5, 4, 3, 2, 1]), "Dias úteis");
+assert.equal(L.daysLabel([6, 0]), "Fins de semana"); assert.equal(L.daysLabel([5, 1, 3]), "Seg, Qua, Sex");
+
+// tarefa com horário: prazo no dia com hora (23:59 = só data), não concluída
+const D = "2026-12-08";
+assert.equal(L.taskMinuteOn(mk(1, { dueDate: `${D}T14:30` }), D), 870);
+assert.equal(L.taskMinuteOn(mk(1, { dueDate: `${D}T23:59` }), D), null, "23:59 é prazo só com data");
+assert.equal(L.taskMinuteOn(mk(1, { dueDate: `${D}T00:00` }), D), 0, "meia-noite é horário válido");
+assert.equal(L.taskMinuteOn(mk(1, { dueDate: "2026-12-09T14:30" }), D), null, "outro dia");
+assert.equal(L.taskMinuteOn(mk(1, { dueDate: `${D}T14:30`, status: "done", done: true }), D), null, "concluída não aparece");
+assert.equal(L.taskMinuteOn(mk(1), D), null); assert.equal(L.taskMinuteOn(mk(1, { dueDate: "lixo" }), D), null);
+
+// itens do dia: rotinas + agenda + tarefas, ordenados; dia todo separado
+const evs = [{ id: "g1", title: "Reunião", date: D, time: "09:00", source: "google" }, { id: "g2", title: "Feriado", date: D, time: "" }, { id: "g3", title: "Outro dia", date: "2026-12-09", time: "10:00" }];
+const tks = [mk(1, { text: "Ligar", dueDate: `${D}T07:00` }), mk(2, { text: "Sem hora", dueDate: `${D}T23:59` }), mk(3, { text: "Feita", dueDate: `${D}T08:00`, status: "done", done: true })];
+const di = L.dayItems({ routines: R, events: evs, tasks: tks, dateStr: D });
+assert.deepEqual(di.timed.map(i => `${i.kind}:${L.minToTime(i.min)}`), ["routine:07:00", "task:07:00", "event:09:00", "routine:09:00"], "por horário; no mesmo horário: compromisso, rotina, tarefa");
+assert.deepEqual(di.allDay.map(i => i.title), ["Feriado"], "compromisso sem hora vai para 'dia todo'");
+assert.equal(L.dayItems({ routines: null, events: null, tasks: null, dateStr: D }).timed.length, 0);
+
+// colunas para itens sobrepostos (bloco de 30 min)
+const mkI = (min, k) => ({ key: k, min });
+let lay = L.layoutColumns([mkI(540, "a"), mkI(540, "b"), mkI(555, "c"), mkI(600, "d")]);
+assert.deepEqual(lay.map(i => [i.key, i.col, i.cols]), [["a", 0, 3], ["b", 1, 3], ["c", 2, 3], ["d", 0, 1]], "a/b/c se sobrepõem (3 colunas); d fica sozinho");
+lay = L.layoutColumns([mkI(540, "a"), mkI(570, "b")]);
+assert.deepEqual(lay.map(i => [i.col, i.cols]), [[0, 1], [0, 1]], "encostados (09:00 e 09:30) não se sobrepõem");
+assert.deepEqual(L.layoutColumns([]), []);
+
+// faixa visível
+assert.deepEqual(L.timelineRange([], 600), { start: 360, end: 1380 }, "padrão 06–23");
+assert.deepEqual(L.timelineRange([{ min: 5 * 60 + 10 }], 600), { start: 300, end: 1380 }, "estende para cima");
+assert.deepEqual(L.timelineRange([{ min: 22 * 60 + 45 }], 600), { start: 360, end: 1440 }, "estende para baixo (22:45 + bloco) e limita em 24h");
+assert.deepEqual(L.timelineRange([], 30), { start: 0, end: 1380 }, "o agora (00:30) entra na faixa");
+
 // util
 assert.equal(L.fmtMin(10), "10 min"); assert.equal(L.fmtMin(90), "1h30"); assert.equal(L.fmtMin(120), "2h"); assert.equal(L.fmtMin(""), "");
 assert.equal(L.addDays("2026-10-31", 1), "2026-11-01"); // virada de mês com data fixa (função pura)
