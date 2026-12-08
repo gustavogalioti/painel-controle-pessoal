@@ -204,8 +204,18 @@ const comBase = (extra = {}) => ({ [PEDRO_KEYS.pet]: normalizePet({ ultimoTick: 
   assert.match(sistemas.at(-1), /AINDA NÃO CONTOU/); assert.ok(sistemas.at(-1).includes(nome));
   assert.match(sistemas.at(-1), /NÃO é previsão do tempo real/, "clima é só ambientação");
   assert.ok(sql.read(PEDRO_KEYS.pet).contar.find((c) => c.id === pend[0].id).contada, "marcada como contada");
+  const idsAntes = new Set(sql.read(PEDRO_KEYS.pet).contar.map((c) => c.id));
+  const pendAntes = sql.read(PEDRO_KEYS.pet).contar.filter((c) => !c.contada);
   await handleChat(sql, { message: "e aí?", history: [] });
-  if (sql.read(PEDRO_KEYS.pet).contar.filter((c) => !c.contada).length === 0) assert.doesNotMatch(sistemas.at(-1), /AINDA NÃO CONTOU/, "não repete a mesma descoberta");
+  // o handleChat faz tick no relógio REAL (Date.now), que pode estar muito à frente do relógio simulado do teste: isso
+  // gera descobertas NOVAS (no 1º ou no 2º chat), e o chat conta uma por vez. Então o 2º prompt só pode pedir pra
+  // contar algo que já estava pendente antes dele ou que acabou de surgir — nunca a descoberta que já foi contada.
+  const contar2 = sql.read(PEDRO_KEYS.pet).contar;
+  const legitimas = [...pendAntes, ...contar2.filter((c) => !idsAntes.has(c.id))];
+  const prompt2 = sistemas.at(-1);
+  if (!legitimas.some((c) => c.nome === nome)) assert.ok(!prompt2.includes(nome), "não repete a mesma descoberta");
+  if (legitimas.length === 0) assert.doesNotMatch(prompt2, /AINDA NÃO CONTOU/, "sem descoberta pendente, não pede pra contar nada");
+  else if (/AINDA NÃO CONTOU/.test(prompt2)) assert.ok(legitimas.some((c) => prompt2.includes(c.nome)), "se pede pra contar, é uma descoberta pendente/nova");
   // marcarContada idempotente; op do app
   assert.equal(await marcarContada(sql, pend[0].id), false);
   const up = await applyUpdate(sql, T0, { op: "contar_ok", id: "x" }); assert.equal(up.ok, true);
