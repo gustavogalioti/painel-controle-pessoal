@@ -11,7 +11,7 @@ assert.equal(L.bucketOf(mk(2), T), "backlog");
 assert.equal(L.bucketOf(mk(3, { plannedDate: TM }), T), "future");
 assert.equal(L.bucketOf(mk(4, { plannedDate: YD }), T), "stale");
 assert.equal(L.bucketOf(mk(5, { status: "standby" }), T), "standby");
-assert.equal(L.bucketOf(mk(6, { inbox: true }), T), "inbox");
+assert.equal(L.bucketOf(mk(6, { inbox: true }), T), "backlog", "sem aba Caixa de Entrada: vale como pendente");
 assert.equal(L.bucketOf(mk(6, { inbox: true, status: "today" }), T), "today"); // triada por fora (Kanban/Pedro)
 assert.equal(L.bucketOf(mk(6, { inbox: true, status: "standby" }), T), "standby");
 assert.equal(L.bucketOf(mk(7, { status: "done", doneAt: at(T) }), T), "today");
@@ -74,12 +74,6 @@ const et = L.newEventTask(ev, T);
 assert.equal(et.eventLink.id, "g_abc"); assert.equal(et.plannedDate, T); assert.equal(L.bucketOf(et, T), "today");
 
 // triagem: só pendentes soltos (sem tag/prazo/plano), nunca concluídas/standby/já na caixa
-ts = [mk(1), mk(2, { tags: ["C2LZ"] }), mk(3, { dueDate: `${IN5}T10:00` }), mk(4, { plannedDate: TM }), mk(5, { inbox: true }),
-      mk(6, { status: "standby" }), mk(7, { status: "today" }), mk(8, { status: "done", done: true }), mk(9)];
-assert.deepEqual(L.untriaged(ts).map(t => t.id).sort(), [1, 9]);
-const mv = L.moveToInbox(ts, [1]);
-assert.equal(mv.find(t => t.id === 1).inbox, true); assert.equal(mv.find(t => t.id === 9).inbox, undefined);
-assert.equal(L.bucketOf(mv.find(t => t.id === 1), T), "inbox");
 
 // contadores por status (Kanban); concluídas = só hoje; standby fora
 ts = [mk(1, { status: "now" }), mk(2, { status: "today" }), mk(3, { status: "today" }), mk(4), mk(5, { inbox: true }), mk(6, { status: "doing" }),
@@ -108,12 +102,12 @@ assert.equal(L.addUpdate(ts, 1, "   ")[0].updates.length, 2);
 assert.equal(L.addUpdate([mk(2)], 2, "primeira")[0].updates.length, 1); // tarefa sem `updates`
 
 // destino da tarefa nova
-assert.equal(L.newTask({ text: "a" }, T).inbox, true);
+assert.equal(L.newTask({ text: "a" }, T).status, "todo"); assert.equal(L.newTask({ text: "a" }, T).inbox, false);
 const nd = L.newTask({ text: "b", dest: "now", tag: "C2LZ" }, T);
 assert.equal(nd.status, "now"); assert.equal(nd.plannedDate, T); assert.equal(nd.inbox, false); assert.deepEqual(nd.tags, ["C2LZ"]); assert.equal(L.bucketOf(nd, T), "today");
 assert.equal(L.newTask({ text: "c", dest: "todo" }, T).plannedDate, null);
 assert.ok(L.newTask({ text: "d", dest: "doing" }, T).startedAt);
-assert.equal(L.newTask({ text: "e", dest: "lixo" }, T).inbox, true, "destino inválido cai na caixa");
+assert.equal(L.newTask({ text: "e", dest: "lixo" }, T).status, "todo", "destino inválido cai em Pendente");
 
 // editar / remover atualização (por índice da lista original)
 ts = [mk(1, { updates: [{ text: "a", date: "d1", at: "2026-10-01T10:00:00.000Z" }, { text: "b", date: "d2", at: "2026-10-02T10:00:00.000Z" }, { text: "legado", date: "d3" }] })];
