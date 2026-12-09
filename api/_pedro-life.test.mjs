@@ -191,6 +191,8 @@ const comBase = (extra = {}) => ({ [PEDRO_KEYS.pet]: normalizePet({ ultimoTick: 
     r = await tickPedro(sql, ini + 20 * H);
     if (r.pet.contar.some((c) => !c.contada)) { sql._agora = ini + 20 * H; break; }
   }
+  // congela o relógio no instante simulado: o chat usa Date.now() e, sem isso, o teste dependeria do dia em que roda
+  const realNow = Date.now; Date.now = () => sql._agora + 60e3;
   const pend = r.pet.contar.filter((c) => !c.contada);
   assert.ok(pend.length >= 1, "achou uma descoberta pendente");
   assert.ok(pend[0].nome && pend[0].onde && !pend[0].contada);
@@ -210,6 +212,7 @@ const comBase = (extra = {}) => ({ [PEDRO_KEYS.pet]: normalizePet({ ultimoTick: 
   assert.equal(await marcarContada(sql, pend[0].id), false);
   const up = await applyUpdate(sql, T0, { op: "contar_ok", id: "x" }); assert.equal(up.ok, true);
   assert.equal((await applyUpdate(sql, T0, { ev: { type: "passeou", auto: true } })).ok, true);
+  Date.now = realNow;
   globalThis.fetch = ORIGINAL_FETCH; delete process.env.GROQ_API_KEY;
   console.log("quero te contar (descoberta → pendência → chat uma vez): OK");
 }
