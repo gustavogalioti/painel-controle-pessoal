@@ -13,6 +13,7 @@ import { meow, chomp, lap, startRain, stopRain } from "./audio.js";
 
 const WIN_TARGET = new THREE.Vector3(-0.2, 1.3, -ROOM.d / 2);
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+export const ZOOM_MIN = 0.5, ZOOM_MAX = 3.2, ZOOM_AMPLO = 2.6; // 1 = enquadramento padrão; > 1 afasta e sobe a câmera (visão geral)
 // níveis de qualidade (0 = máximo). O gato é gerado/baked em `medium`; os níveis mexem no resto.
 const LEVELS = [
   { pr: 2, shadow: 2048, shadows: true,  fps: 60, lod: 0 },
@@ -33,7 +34,7 @@ export class PedroScene {
     this.level = forceLevel != null ? Math.min(LEVELS.length - 1, Math.max(0, forceLevel)) : this.coarse ? 1 : 0;
     this.lockLevel = forceLevel != null; // debug: não deixa a qualidade adaptativa mexer
     this._gen = 0; this._waiters = []; this._running = false; this._disposed = false;
-    this._inset = 0; this._insetTarget = 0; this._orbit = 0; this._zoom = 1; this._look = new THREE.Vector3(); this._camInit = false;
+    this._inset = 0; this._insetTarget = 0; this._orbit = 0; this._zoom = 1; this._zoomT = 1; this._look = new THREE.Vector3(); this._camInit = false;
     this._rng = mulberry32((Date.now() / 1000) | 0);
     this._ptrs = new Map(); this._fpsAcc = 0; this._fpsN = 0; this._lastRender = 0; this._lightT = 99;
     this.fps = 0;
@@ -56,7 +57,7 @@ export class PedroScene {
     this.sun = new THREE.DirectionalLight(0xffffff, 2); this.sun.castShadow = true; scene.add(this.sun, this.sun.target);
     const sc = this.sun.shadow.camera; sc.left = -3.3; sc.right = 7.3; sc.top = 3.3; sc.bottom = -3.3; sc.near = 0.5; sc.far = 14; this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.02;
     this._applyLevel(); this._applyLighting(true);
-    this._initFx();
+    this._initFx(); this._initOcclusion();
 
     const ini = this.initial && POIS[this.initial.poi] ? POIS[this.initial.poi] : null;
     this.actor = await PedroActor.create({ parent: scene, onProgress, ...(ini ? { position: new THREE.Vector3(ini.x, 0, ini.z), heading: ini.heading } : {}) });
@@ -88,6 +89,7 @@ export class PedroScene {
     this._updateFx(dt);
     this.yard.userData.update(dt, { reduced: this.reduced });
     this._updateCamera(dt);
+    this._updateOcclusion(dt);
     this._lightT += dt; if (this._lightT > 30) this._applyLighting(false);
     this.renderer.render(this.scene, this.camera);
     this.onFrame?.(this);
@@ -163,14 +165,65 @@ export class PedroScene {
     const target = this.actor.position.clone(); target.y += 0.26;
     [target.x, target.z] = clampToWorld(target.x, target.z, 0.05);
     this._look.lerp(target, k);
-    const dist = 1.2 * this._zoom * this._zb;
+    this._zoom += (this._zoomT - this._zoom) * (1 - Math.exp(-dt * (this.reduced ? 20 : 6))); // zoom suave (botões/pinça/roda)
+    const zm = this._zoom, ampla = Math.max(0, zm - 1);
+    const dist = 1.2 * zm * this._zb;
     const x = this._look.x + Math.sin(this._orbit) * dist, z = this._look.z + Math.cos(this._orbit) * dist;
     // a câmera não pode ficar do lado de fora da parede direita enquanto o gato está na sala: o limite desliza suavemente
     const fora = this._look.x > ROOM.w / 2 + 0.15 ? 1 : 0, alvoMax = fora ? YARD.x1 - 0.25 : ROOM.w / 2 - 0.2;
     this._camMaxX = (this._camMaxX ?? ROOM.w / 2 - 0.2) + (alvoMax - (this._camMaxX ?? ROOM.w / 2 - 0.2)) * k;
-    this.camera.position.set(Math.min(this._camMaxX, Math.max(-ROOM.w / 2 + 0.2, x)), 0.42 + 0.1 * this._zoom, Math.min((fora ? YARD.z1 : ROOM.d / 2) + 1.1, z));
-    this.camera.lookAt(this._look);
+    // afastando, a câmera sobe e pode recuar pela frente aberta (a sala não tem parede ali) pra "ver" mais do cenário
+    this.camera.position.set(Math.min(this._camMaxX, Math.max(-ROOM.w / 2 + 0.2, x)), 0.42 + 0.1 * zm + 0.5 * ampla, Math.min((fora ? YARD.z1 : ROOM.d / 2) + 1.1 + 1.9 * ampla, z));
+    this.camera.lookAt(this._look.x, this._look.y + 0.18 * ampla, this._look.z);
     if (Math.abs(this._inset - this._insetTarget) > 0.5) { this._inset += (this._insetTarget - this._inset) * k; this._updateViewOffset(); }
+  }
+
+  // ---------- zoom (botões, pinça, roda) ----------
+  getZoom() { return this._zoomT; }
+  setZoom(z) { this._zoomT = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)); }
+  zoomBy(f) { this.setZoom(this._zoomT * f); }
+  toggleWide() { this.setZoom(this._zoomT > 1.8 ? 1 : ZOOM_AMPLO); return this._zoomT > 1.8; }
+
+  // ---------- móveis que atrapalham a vista ficam translúcidos ----------
+  // Raio da câmera até o gato: quem estiver no meio (caixa, poltrona, árvore, vaso...) esmaece e volta quando sai da frente.
+  _initOcclusion() {
+    this._occ = []; this._rc = new THREE.Raycaster(); this._occN = 0;
+    const box = new THREE.Box3();
+    for (const root of [this.room, this.yard]) root.traverse((m) => {
+      if (!m.isMesh || m.userData.noOcc || m.isInstancedMesh || !m.castShadow || Array.isArray(m.material)) return;
+      m.geometry.computeBoundingBox(); box.copy(m.geometry.boundingBox);
+      const h = (box.max.y - box.min.y) * m.getWorldScale(new THREE.Vector3()).y;
+      if (h >= 0.15) { m.userData._bb = new THREE.Box3().setFromObject(m); this._occ.push(m); } // chão, papéis, tigelas e rodapé nunca "somem"
+    });
+  }
+  _updateOcclusion(dt) {
+    if (!this._occ?.length) return;
+    if (this._occN++ % 3 === 0) {
+      // dois raios (cabeça e corpo) da câmera até o gato; teste contra a CAIXA delimitadora de cada móvel (robusto: não depende
+      // da face da malha, funciona mesmo com a câmera encostada ou dentro do móvel)
+      const o = this.camera.position, ray = this._rc.ray, hit = new Set(), pt = new THREE.Vector3();
+      for (const dy of [0.24, 0.1]) {
+        const alvo = this.actor.position.clone(); alvo.y += dy;
+        const d = alvo.clone().sub(o), dist = d.length(); ray.set(o, d.normalize());
+        for (const m of this._occ) {
+          const bb = m.userData._bb;
+          if (bb.containsPoint(o) || (ray.intersectBox(bb, pt) && o.distanceTo(pt) < dist - 0.1 && !bb.containsPoint(alvo))) hit.add(m);
+        }
+      }
+      this._hit = hit;
+    }
+    const k = 1 - Math.exp(-dt * 10);
+    for (const m of this._occ) {
+      const ud = m.userData, alvo = this._hit?.has(m) ? 0.16 : 1, a = ud._a ?? 1;
+      if (a === 1 && alvo === 1) continue;
+      const n = a + (alvo - a) * k, na = Math.abs(n - alvo) < 0.02 ? alvo : n; ud._a = na;
+      if (na >= 1) { if (ud._orig) { m.material = ud._orig; ud._orig = null; } continue; }
+      if (!ud._orig) { ud._orig = m.material; ud._fade = ud._fade || m.material.clone(); ud._fade.transparent = true; ud._fade.depthWrite = false; m.material = ud._fade; m.castShadow = false; }
+      ud._fade.opacity = na; m.castShadow = false;
+      if (na === 1) m.castShadow = true;
+    }
+    // sombra volta quando o móvel volta ao normal
+    for (const m of this._occ) if (m.userData._a === 1 && !m.castShadow) m.castShadow = true;
   }
 
   // posição do topo da cabeça na tela (px dentro do canvas) — pro balão de fala
@@ -207,6 +260,18 @@ export class PedroScene {
 
   _alive(gen) { return !this._disposed && gen === this._gen; }
 
+  // Aproximação de caça natural: CORRE até ~1 m do alvo (sem `stalk`: a ação "espreitar" é um rastejar agachado e, combinada
+  // com corrida, deixava o corpo achatado/comprimido) e só então espreita devagar (0,4 m/s). Devolve false se interrompido.
+  async _huntApproach(x, z, gen) {
+    const a = this.actor, p = a.position, d = Math.hypot(x - p.x, z - p.z);
+    if (d > 1.15) { const k = (d - 1.0) / d; await a.moveTo(p.x + (x - p.x) * k, p.z + (z - p.z) * k, { speed: a.runSpeed(), timeoutS: 6 }); if (!this._alive(gen)) return false; }
+    a.play("stalk");
+    await a.moveTo(x, z, { speed: 0.4, timeoutS: 5 });
+    if (!this._alive(gen)) return false;
+    a.stopAction("stalk");
+    return true;
+  }
+
   // manual = veio de um toque do Gustavo (rende biscoito); senão é o Pedro fazendo por conta própria (auto).
   async _doActivity({ poi: poiId, ativ, duracao }, gen, manual = false, kind = "comida") {
     const poi = POIS[poiId], a = this.actor;
@@ -228,7 +293,7 @@ export class PedroScene {
       case "cacar": {
         for (let i = 0; i < 3 && this._alive(gen); i++) {
           const bs = this.yard.userData.butterflyPositions(); const b = bs[(i + (this._rng() * 3 | 0)) % bs.length];
-          a.play("stalk"); await a.moveTo(b.x, b.z, { speed: a.runSpeed(), timeoutS: 6 }); if (!this._alive(gen)) return;
+          if (!(await this._huntApproach(b.x, b.z, gen))) return;
           a.play("jump", { target: V3(b.x, 0.5, b.z) }); await hold(1.3);
         }
         break;
@@ -246,7 +311,7 @@ export class PedroScene {
       case "brincar": {
         for (let i = 0; i < 3 && this._alive(gen); i++) {
           const [tx, tz] = clampToWorld((this._rng() - 0.5) * 2.2, (this._rng() - 0.5) * 2.2, 0.4);
-          a.play("stalk"); await a.moveTo(tx, tz, { speed: a.runSpeed(), timeoutS: 8 }); if (!this._alive(gen)) return;
+          await a.moveTo(tx, tz, { speed: a.runSpeed(), timeoutS: 8 }); if (!this._alive(gen)) return; // zoomies: só corre (sem agachar)
           a.play("jump", { target: new THREE.Vector3(tx + 0.2, 0, tz) }); await hold(1.2);
         }
         break;

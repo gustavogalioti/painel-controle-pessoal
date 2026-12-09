@@ -19,6 +19,7 @@ function webglOk() {
 
 const SAFE_B = "env(safe-area-inset-bottom, 0px)";
 const roundBtn = { width:44, height:44, borderRadius:"50%", border:"none", background:"rgba(20,16,12,0.55)", color:"#fff", cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", fontSize:18, backdropFilter:"blur(6px)", padding:0 };
+const pill = { background:"rgba(20,16,12,0.5)", color:"#fff", borderRadius:18, padding:"6px 9px", backdropFilter:"blur(5px)", fontSize:13, fontWeight:700, display:"flex", flexDirection:"column", alignItems:"center", lineHeight:1.15, minWidth:30 };
 const BARS = [["fome", "🍗", "Fome"], ["sede", "💧", "Sede"], ["energia", "⚡", "Energia"], ["diversao", "🎾", "Diversão"], ["afeto", "💛", "Carinho"], ["higiene", "🫧", "Higiene"]];
 const TOYS = ["bolinha", "ratinho", "pena"];
 const TRAY = [
@@ -44,7 +45,9 @@ export default function PedroScreen({ useKV, onBack, onOpenAdmin, notifPerm, onE
   const [viewH, setViewH] = useState(() => (typeof window !== "undefined" ? (window.visualViewport?.height || window.innerHeight) : 700));
   const [engine, setEngine] = useState(null);
   const q = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
-  const debug = q.has("pedrodebug");
+  const [diag, setDiag] = useState(() => { try { return localStorage.getItem("pedro_debug") === "1"; } catch { return false; } });
+  const debug = q.has("pedrodebug") || diag; // `?pedrodebug` na URL OU o botão da lojinha (funciona no app instalado)
+  const [selNeed, setSelNeed] = useState(null), [wide, setWide] = useState(false);
 
   const canvasRef = useRef(null), sceneRef = useRef(null), bubbleRef = useRef(null), dockRef = useRef(null), listRef = useRef(null), bubbleTimer = useRef(null), gainTimer = useRef(null), dragRef = useRef(null);
 
@@ -242,26 +245,37 @@ export default function PedroScreen({ useKV, onBack, onOpenAdmin, notifPerm, onE
         </div>
       </div>
 
-      {/* necessidades (discretas) + biscoitos */}
-      <div style={{position:"absolute",left:12,right:12,top:"calc(max(10px, env(safe-area-inset-top, 0px)) + 52px)",zIndex:3,display:"flex",alignItems:"center",gap:6,pointerEvents:"none"}}>
-        <div style={{display:"flex",gap:6,flex:1,minWidth:0,background:"rgba(20,16,12,0.4)",borderRadius:12,padding:"5px 8px",backdropFilter:"blur(4px)"}}>
-          {BARS.map(([k, emoji, nome]) => (
-            <div key={k} title={`${nome}: ${Math.round(nec[k])}`} style={{flex:1,minWidth:0,display:"flex",flexDirection:"column",alignItems:"center",gap:2}}>
-              <span style={{fontSize:12,lineHeight:1}}>{emoji}</span>
-              <div style={{width:"100%",height:4,borderRadius:2,background:"rgba(255,255,255,0.22)",overflow:"hidden"}}>
-                <div style={{width:`${nec[k]}%`,height:"100%",background:nec[k] < 35 ? "#f0a850" : "#7fd68a",transition:"width .6s"}}/>
-              </div>
-            </div>
-          ))}
+      {/* barra lateral direita: biscoitos, tempo e necessidades (anéis) — estreita e translúcida, não atrapalha a cena */}
+      <div style={{position:"absolute",right:8,top:"calc(max(10px, env(safe-area-inset-top, 0px)) + 64px)",zIndex:3,display:"flex",flexDirection:"column",alignItems:"center",gap:8,pointerEvents:"none"}}>
+        <div style={{...pill,position:"relative"}} title="Biscoitos">
+          <span style={{fontSize:15}}>🍪</span><span>{inv.moedas}</span>
+          {gain && <span key={gain.k} style={{position:"absolute",right:"100%",top:4,marginRight:6,whiteSpace:"nowrap",color:"#ffd36b",fontWeight:800,fontSize:14,textShadow:"0 1px 3px rgba(0,0,0,0.7)",animation:"pedroGain 1.6s ease-out forwards"}}>+{gain.n} 🍪</span>}
         </div>
-        <div title={`Tempo no mundinho do Pedro: ${CLIMA_NOME[clima.tipo]} (só ambientação, não é o clima real)`} style={{background:"rgba(20,16,12,0.5)",borderRadius:12,padding:"4px 8px",fontSize:15,lineHeight:1.2}}>{CLIMA_EMOJI[clima.tipo]}</div>
-        <div style={{position:"relative",background:"rgba(20,16,12,0.5)",color:"#fff",borderRadius:12,padding:"5px 10px",fontSize:13,fontWeight:700,whiteSpace:"nowrap"}}>
-          🍪 {inv.moedas}
-          {gain && <span key={gain.k} style={{position:"absolute",right:4,top:"100%",color:"#ffd36b",fontWeight:800,fontSize:14,animation:"pedroGain 1.6s ease-out forwards"}}>+{gain.n} 🍪</span>}
+        <div style={pill} title={`Tempo no mundinho do Pedro: ${CLIMA_NOME[clima.tipo]} (só ambientação, não é o clima real)`}><span style={{fontSize:18}}>{CLIMA_EMOJI[clima.tipo]}</span></div>
+        <div style={{...pill,gap:7,padding:"8px 6px",pointerEvents:"auto"}}>
+          {BARS.map(([k, emoji, nome]) => {
+            const v = Math.round(nec[k]), cor = v < 35 ? "#f0a850" : "#7fd68a";
+            return (
+              <div key={k} style={{position:"relative"}}>
+                <div role="img" aria-label={`${nome}: ${v}%`} title={`${nome}: ${v}%`} onClick={() => { setSelNeed(k); setTimeout(() => setSelNeed((c) => (c === k ? null : c)), 2200); }}
+                  style={{width:38,height:38,borderRadius:"50%",background:`conic-gradient(${cor} ${v}%, rgba(255,255,255,0.2) 0)`,display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",transition:"background .6s"}}>
+                  <div style={{width:29,height:29,borderRadius:"50%",background:"rgba(26,20,14,0.85)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:15}}>{emoji}</div>
+                </div>
+                {selNeed === k && <div style={{position:"absolute",right:"100%",top:"50%",transform:"translateY(-50%)",marginRight:8,whiteSpace:"nowrap",background:"rgba(26,20,14,0.88)",color:"#fff",borderRadius:10,padding:"5px 10px",fontSize:12,fontWeight:700}}>{nome} {v}%</div>}
+              </div>
+            );
+          })}
         </div>
       </div>
+
+      {/* zoom: afastar pra ver mais do cenário / chegar perto (também: pinça, roda do mouse, 2 dedos pra girar) */}
+      <div style={{position:"absolute",left:8,top:"50%",transform:"translateY(-50%)",zIndex:3,display:"flex",flexDirection:"column",gap:8}}>
+        <button onClick={() => sceneRef.current?.zoomBy(0.8)} title="Chegar mais perto" aria-label="Aproximar a câmera" style={{...roundBtn,fontSize:22}}>＋</button>
+        <button onClick={() => sceneRef.current?.zoomBy(1.25)} title="Afastar" aria-label="Afastar a câmera" style={{...roundBtn,fontSize:22}}>－</button>
+        <button onClick={() => setWide(!!sceneRef.current?.toggleWide())} title={wide ? "Voltar ao enquadramento normal" : "Visão geral da casa"} aria-label="Visão geral" style={{...roundBtn,background:wide ? "rgba(37,99,235,0.8)" : roundBtn.background}}>🔭</button>
+      </div>
       <style>{`@keyframes pedroGain{0%{opacity:0;transform:translateY(0)}15%{opacity:1}100%{opacity:0;transform:translateY(24px)}}@media (prefers-reduced-motion: reduce){@keyframes pedroGain{0%,100%{opacity:1}}}`}</style>
-      {debug && <div style={{position:"absolute",left:12,top:"calc(max(10px, env(safe-area-inset-top, 0px)) + 96px)",zIndex:3,color:"#fff",fontSize:11,background:"rgba(0,0,0,0.5)",padding:"3px 7px",borderRadius:6}}>
+      {debug && <div style={{position:"absolute",left:12,top:"calc(max(10px, env(safe-area-inset-top, 0px)) + 62px)",zIndex:3,color:"#fff",fontSize:11,background:"rgba(0,0,0,0.55)",padding:"3px 8px",borderRadius:6}}>
         {status.fps ? `${status.fps.toFixed(0)} fps` : "…"} · nível {status.level ?? "-"} · {status.source || ""} · {engine || "chat?"} · {pet.humor}
       </div>}
 
@@ -294,6 +308,9 @@ export default function PedroScreen({ useKV, onBack, onOpenAdmin, notifPerm, onE
                 <input type="checkbox" checked={vibOn} onChange={() => toggleCfg("vibracao")} style={{width:20,height:20}}/> Vibração leve nos carinhos
               </label>
               <label style={{display:"flex",alignItems:"center",gap:10,fontSize:14,minHeight:44}}>
+                <input type="checkbox" checked={diag} onChange={() => { const v = !diag; setDiag(v); try { localStorage.setItem("pedro_debug", v ? "1" : "0"); } catch {} }} style={{width:20,height:20}}/> Mostrar fps e diagnóstico (canto da tela)
+              </label>
+              <label style={{display:"flex",alignItems:"center",gap:10,fontSize:14,minHeight:44}}>
                 <input type="checkbox" checked={pet.config.push.ligado} onChange={togglePush} style={{width:20,height:20}}/> <span>Avisos do Pedro no celular <span style={{opacity:0.65}}>(até {pet.config.push.max}/dia, sem incomodar das {pet.config.push.silencioDe}h às {pet.config.push.silencioAte}h)</span></span>
               </label>
             </div>
@@ -308,7 +325,8 @@ export default function PedroScreen({ useKV, onBack, onOpenAdmin, notifPerm, onE
       {ghost && <div style={{position:"fixed",left:ghost.x,top:ghost.y,transform:"translate(-50%,-130%)",fontSize:34,zIndex:9,pointerEvents:"none",filter:"drop-shadow(0 3px 4px rgba(0,0,0,0.4))"}}>{ghost.emoji}</div>}
 
       {/* dock: bandeja + chat */}
-      <div ref={dockRef} style={{position:"absolute",left:0,right:0,bottom:0,zIndex:3,padding:`8px 10px calc(10px + ${SAFE_B})`,background:"linear-gradient(transparent, rgba(24,18,12,0.55) 35%)",display:"flex",flexDirection:"column",gap:8}}>
+      <div ref={dockRef} style={{position:"absolute",left:0,right:0,bottom:0,zIndex:3,padding:`8px 10px calc(10px + ${SAFE_B})`,background:"linear-gradient(transparent, rgba(24,18,12,0.55) 35%)"}}>
+      <div style={{width:"100%",maxWidth:720,margin:"0 auto",display:"flex",flexDirection:"column",gap:8}}>
         {expanded && (
           <div ref={listRef} style={{maxHeight:"34vh",overflowY:"auto",display:"flex",flexDirection:"column",gap:6,padding:"2px 2px"}}>
             {messages.length === 0 && <div style={{color:"rgba(255,255,255,0.8)",fontSize:12,textAlign:"center",padding:8}}>Toque no Pedro pra dizer oi, faça carinho arrastando devagar, ou chame ele: "Pedruxo!" 🐾</div>}
@@ -335,6 +353,7 @@ export default function PedroScreen({ useKV, onBack, onOpenAdmin, notifPerm, onE
             style={{flex:1,minWidth:0,height:44,borderRadius:22,border:"none",padding:"0 16px",fontSize:16,background:"rgba(255,255,255,0.95)",color:"#3a2a1c",outline:"none",userSelect:"text",WebkitUserSelect:"text"}}/>
           <button onClick={send} disabled={thinking || !input.trim()} aria-label="Enviar" style={{...roundBtn,background:"var(--accent, #2563eb)",opacity:(thinking || !input.trim()) ? 0.5 : 1,flexShrink:0}}>➤</button>
         </div>
+      </div>
       </div>
     </div>
   );

@@ -265,3 +265,15 @@ O áudio só liga após o primeiro gesto; botão 🔊/🔇 no topo. Nenhum som d
 
 ### Fim do roteiro da spec
 As 5 fases da spec estão entregues. Pendências de produto/operação: **ativar o Pedro** (checklist da Fase 4), medir desempenho no Poco F5, validar push real, e decisões em aberto (itens/preços finais, botão flutuante = não, nome do tile = "Pedro").
+
+---
+
+## Ajustes pós-uso (feedback do Gustavo, dez/2026) — PR A
+
+- **Caminhada "comprimida":** a causa era `stalk` (rastejar agachado, feito pra ser dirigido a passo lento) combinado com **corrida**. Agora ele corre normal até ~1 m do alvo e só então espreita devagar (`_huntApproach`); "zoomies" só correm. A marcha normal foi conferida quadro a quadro (pernas alternadas, passo natural).
+- **Colisão com móveis** (`world/pois.js`): obstáculos (poltrona com braços e costas, planta, arranhador, caixa de areia, abajur, vasos, tronco, arbustos) e um **planejador de rota** (grafo de visibilidade + Dijkstra) que contorna tudo, inclusive passando pela porta. Alvos dentro de móveis são empurrados pra fora (o gato não entra mais no vaso).
+  A **poltrona** virou um assento de verdade: ele entra pela frente (entre os braços) e **sobe** (0,37 m); a **pedra de sol** e o **forro da mala** também têm altura. Caixa, mala e caminha continuam "enteráveis".
+- **Câmera:** zoom **0,5× a 3,2×** (botões ＋ − e 🔭 "visão geral" na esquerda, pinça, roda do mouse); afastando, a câmera sobe e recua pela frente aberta pra ver o cenário todo. Giro lateral maior (±0,9). **Móveis que ficam entre a câmera e o gato esmaecem** (e voltam ao sair da frente), inclusive com a câmera encostada ou dentro do móvel.
+- **Interface:** necessidades viraram **anéis numa barra lateral direita** (estreita e translúcida), junto de biscoitos e clima; toque num anel mostra nome e %. No computador o chat e a bandeja têm largura máxima de 720 px.
+- **Diagnóstico de fps** agora também por um botão na lojinha ("Mostrar fps e diagnóstico"), porque o app instalado (PWA) não aceita `?pedrodebug` na URL.
+- Testes novos: obstáculos, planejador (400 trajetos sorteados sem atravessar móvel), entrada pela frente da poltrona, alturas e rampa suave.
