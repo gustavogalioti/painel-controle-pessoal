@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { buildRoom } from "./world/RoomScene.js";
 import { buildYard } from "./world/YardScene.js";
+import { buildCeu } from "./world/detalhes.js";
 import { ROOM, YARD, POIS, clampToWorld } from "./world/pois.js";
 import { weatherFor } from "./weather.js";
 import { PedroActor } from "./actor/PedroActor.js";
@@ -43,7 +44,7 @@ export class PedroScene {
 
   async init({ onProgress } = {}) {
     const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: "high-performance" });
-    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMapping = THREE.NeutralToneMapping; // mantém as cores vivas (o ACES apagava o laranja e os verdes)
     r.shadowMap.type = THREE.PCFShadowMap;
     this.canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.stop(); this.onStatus?.({ error: "webgl-perdido" }); });
 
@@ -53,6 +54,7 @@ export class PedroScene {
 
     this.room = buildRoom(); scene.add(this.room);
     this.yard = buildYard(); scene.add(this.yard);
+    this.ceu = buildCeu(); scene.add(this.ceu);
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x886644, 1); scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xffffff, 2); this.sun.castShadow = true; scene.add(this.sun, this.sun.target);
     const sc = this.sun.shadow.camera; sc.left = -3.3; sc.right = 7.3; sc.top = 3.3; sc.bottom = -3.3; sc.near = 0.5; sc.far = 14; this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.02;
@@ -125,7 +127,11 @@ export class PedroScene {
     this.yard.userData.setWeather(w); this._wTipo = w.tipo;
     if (w.tipo === "chuva") startRain(); else stopRain();
     this.scene.background.setHex(L.sky);
-    this.room.userData.outside.material.color.setHex(L.sky).multiplyScalar(0.82);
+    const dia = Math.min(1, Math.max(0, (((L.sky >> 16) & 255) + ((L.sky >> 8) & 255) + (L.sky & 255)) / 3 / 190));
+    this.ceu.userData.setCores(mixHex(L.sky, w.tipo === "sol" || w.tipo === "vento" ? 0x2f7fe6 : 0x8a97aa, 0.5 * dia), L.sky);
+    const dia2 = dia * dia; // curva mais forte: a paisagem apaga de verdade à noite
+    this.room.userData.paisagem.userData.setLuz(0.1 + 0.9 * dia2);
+    if (this.yard.userData.chaoLonge) this.yard.userData.chaoLonge.material.color.setHex(0x4c9f55).multiplyScalar(0.1 + 0.9 * dia2);
     const luma = (((L.sky >> 16) & 255) + ((L.sky >> 8) & 255) + (L.sky & 255)) / 3;
     this.room.userData.treeMat.color.setHex(0x5f8f4e).multiplyScalar(0.2 + 0.8 * Math.min(1, luma / 170));
     this.hemi.color.setHex(L.hemiSky); this.hemi.groundColor.setHex(L.hemiGround); this.hemi.intensity = L.hemiIntensity * wf.hemi;

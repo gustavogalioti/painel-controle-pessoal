@@ -81,6 +81,7 @@ export const OBSTACULOS = [
   { id: "arranhador", t: "aabb", x0: 1.38, x1: 1.78, z0: 1.05, z1: 1.45 },
   { id: "abajur", t: "circ", x: -1.6, z: -1.72, r: 0.18 },
   { id: "tronco", t: "circ", x: 5.95, z: -1.2, r: 0.17 },
+  { id: "banco", t: "aabb", x0: 2.0, x1: 2.4, z0: 1.75, z1: 2.3 }, { id: "banho_passaros", t: "circ", x: 4.0, z: -1.4, r: 0.2 },
   { id: "arbusto_a", t: "circ", x: 2.3, z: -2.1, r: 0.4 }, { id: "arbusto_b", t: "circ", x: 6.4, z: -2.1, r: 0.55 }, { id: "arbusto_c", t: "circ", x: 6.45, z: 1.9, r: 0.5 },
   { id: "vasos", t: "aabb", x0: 2.77, x1: 3.93, z0: -2.43, z1: -2.17 }, // os 3 vasos de flor juntos (sem círculos sobrepostos)
 ];
