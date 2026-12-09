@@ -3,7 +3,7 @@ import { detectCall, DEFAULT_APELIDOS } from "./pedro/names.js";
 import { lightingFor, saoPauloHour } from "./pedro/time.js";
 import { pickNext, activityWeights, mulberry32 } from "./pedro/behavior/brain.js";
 import { weatherFor, CLIMAS } from "./pedro/weather.js";
-import { POIS, ROOM, YARD, DOOR, groundHeight, clampToRoom, clampToWorld, ambienteDe, routePoints } from "./pedro/world/pois.js";
+import { POIS, ROOM, YARD, DOOR, OBSTACULOS, R_GATO, ASSENTO, groundHeight, clampToRoom, clampToWorld, ambienteDe, routePoints, planPath, pushOut } from "./pedro/world/pois.js";
 
 // ---------- chamar pelo nome ----------
 {
@@ -53,7 +53,7 @@ import { POIS, ROOM, YARD, DOOR, groundHeight, clampToRoom, clampToWorld, ambien
   for (const p of Object.values(POIS)) {
     if (p.ambiente === "sala") assert.ok(Math.abs(p.x) < ROOM.w / 2 && Math.abs(p.z) < ROOM.d / 2, `${p.id} dentro da sala`);
     else assert.ok(p.x > YARD.x0 && p.x < YARD.x1 && p.z > YARD.z0 && p.z < YARD.z1, `${p.id} dentro do quintal`);
-    assert.ok(groundHeight(p.x, p.z) < 0.1);
+    assert.ok(groundHeight(p.x, p.z) < 0.4);
     assert.equal(p.ambiente, ambienteDe(p.x));
     assert.deepEqual(clampToWorld(p.x, p.z, 0.2).map((v) => +v.toFixed(3)), [p.x, p.z].map((v) => +v.toFixed(3)), `${p.id} já é alcançável (dentro dos limites)`);
   }
@@ -72,6 +72,49 @@ import { POIS, ROOM, YARD, DOOR, groundHeight, clampToRoom, clampToWorld, ambien
   assert.equal(volta[0].x, DOOR.fora.x); assert.equal(volta[1].x, DOOR.dentro.x);
   assert.ok(DOOR.z0 < DOOR.zc && DOOR.zc < DOOR.z1 && DOOR.dentro.x < ROOM.w / 2 && DOOR.fora.x > ROOM.w / 2, "porta liga os dois lados");
   console.log("pois/ground/rotas (sala + quintal): OK");
+}
+
+// ---------- obstáculos: o gato não atravessa móveis; sobe no assento e na pedra ----------
+{
+  const infl = (o, r) => (o.t === "aabb" ? { ...o, x0: o.x0 - r, x1: o.x1 + r, z0: o.z0 - r, z1: o.z1 + r } : { ...o, r: o.r + r });
+  const dentroDe = (o, p, eps = 0) => (o.t === "aabb" ? p.x > o.x0 + eps && p.x < o.x1 - eps && p.z > o.z0 + eps && p.z < o.z1 - eps : Math.hypot(p.x - o.x, p.z - o.z) < o.r - eps);
+  // nenhum POI está dentro de um móvel (nem na zona de folga do gato)
+  for (const p of Object.values(POIS)) for (const o of OBSTACULOS) assert.ok(!dentroDe(infl(o, R_GATO), p), `POI ${p.id} dentro do obstáculo ${o.id}`);
+  // um segmento cruza o interior de algum obstáculo? (amostragem fina, tolerância da folga)
+  const cruza = (a, b) => { for (let i = 0; i <= 60; i++) { const t = i / 60, q = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }; if (OBSTACULOS.some((o) => dentroDe(o, q, 0.005))) return true; } return false; };
+  const caminhoOk = (de, para) => { let cur = de; for (const p of planPath(de, para)) { if (cruza(cur, p)) return false; cur = p; } return true; };
+  // de/para pontos sorteados (fora dos obstáculos): nenhum trecho do caminho atravessa móvel (sala e quintal)
+  const r = mulberry32(11); let n = 0;
+  for (let i = 0; i < 400; i++) {
+    const sala = i % 2 === 0, mk = () => sala ? { x: -1.7 + r() * 3.4, z: -1.7 + r() * 3.4 } : { x: YARD.x0 + 0.4 + r() * 4.3, z: YARD.z0 + 0.4 + r() * 4.8 };
+    const a = mk(), b = mk(); if (OBSTACULOS.some((o) => dentroDe(infl(o, R_GATO), a) || dentroDe(infl(o, R_GATO), b))) continue;
+    n++; assert.ok(caminhoOk(a, b), `caminho atravessa móvel: ${JSON.stringify(a)} -> ${JSON.stringify(b)}`);
+  }
+  assert.ok(n > 250, `casos válidos: ${n}`);
+  // poltrona: só se entra pela frente (passa entre os braços), de qualquer lado
+  for (const de of [{ x: 0, z: 0 }, { x: -1.0, z: 0.2 }, { x: -1.0, z: -1.7 }, { x: 0.5, z: -1.2 }]) {
+    const rota = planPath(de, { x: POIS.poltrona.x, z: POIS.poltrona.z }); assert.ok(caminhoOk(de, POIS.poltrona), "chega à poltrona sem atravessar braço/costas");
+    const penult = rota.length > 1 ? rota.at(-2) : de; assert.ok(penult.x > ASSENTO.x1 - 0.05, "entra pela frente (lado do centro da sala)");
+  }
+  // linha reta quando livre; todos os POIs são alcançáveis a partir do centro, na própria sala/quintal
+  assert.equal(planPath({ x: 0, z: 0.5 }, { x: 0.8, z: 0.5 }).length, 1);
+  for (const p of Object.values(POIS)) { const de = p.ambiente === "sala" ? { x: 0, z: 0.5 } : { x: 3.0, z: 1.0 }; assert.ok(caminhoOk(de, p), `rota até ${p.id}`); }
+  // rota completa sala -> quintal passa pela porta e desvia (sem atravessar nada)
+  for (const alvo of ["gramado", "vaso", "arvore", "comedouro", "cerca", "pedra", "varanda"]) {
+    const rota = routePoints({ x: -1.2, z: 1.2 }, POIS[alvo]); const iPorta = rota.findIndex((q) => Math.abs(q.x - DOOR.dentro.x) < 1e-6 && Math.abs(q.z - DOOR.zc) < 1e-6);
+    assert.ok(iPorta >= 0, `${alvo}: passa pela porta (dentro)`); assert.ok(rota.some((q) => Math.abs(q.x - DOOR.fora.x) < 1e-6), `${alvo}: passa pela porta (fora)`);
+    assert.deepEqual(rota.at(-1), { x: POIS[alvo].x, z: POIS[alvo].z });
+  }
+  // alvo dentro de móvel é empurrado pra fora
+  for (const o of OBSTACULOS) { const c = o.t === "aabb" ? { x: (o.x0 + o.x1) / 2, z: (o.z0 + o.z1) / 2 } : { x: o.x, z: o.z }; const [x, z] = pushOut(c.x, c.z); assert.ok(!dentroDe(infl(o, R_GATO), { x, z }, 0.001), `pushOut ${o.id}`); }
+  assert.deepEqual(pushOut(0, 0), [0, 0], "ponto livre não mexe");
+  // alturas: sobe no assento (rampa suave pela frente) e na pedra; a mala tem forro
+  assert.ok(Math.abs(groundHeight(POIS.poltrona.x, POIS.poltrona.z) - ASSENTO.h) < 0.01, "no assento a altura é a do assento");
+  let ant = 0; for (let x = -0.7; x >= -1.1; x -= 0.02) { const h = groundHeight(x, POIS.poltrona.z); assert.ok(h >= ant - 1e-9 && h - ant < 0.05, "rampa monotônica e suave"); ant = h; }
+  assert.equal(groundHeight(-0.5, POIS.poltrona.z), 0);
+  assert.ok(groundHeight(POIS.pedra.x, POIS.pedra.z) > 0.1, "sobe na pedra de sol");
+  assert.ok(groundHeight(POIS.mala.x, POIS.mala.z) > 0.05 && groundHeight(POIS.mala.x, POIS.mala.z) < 0.08, "forro da mala");
+  console.log("obstáculos/planejador/alturas: OK");
 }
 
 // ---------- clima (sem API; determinístico) ----------

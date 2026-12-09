@@ -85,10 +85,10 @@ export const interactionMethods = {
       p.lt = now; p.x = e.clientX; p.y = e.clientY;
       if (this._ptrs.size === 2) {
         const [a, b] = [...this._ptrs.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2;
-        if (this._pinch0) { this._zoom = THREE.MathUtils.clamp(this._zoom * (this._pinch0.d / d), 0.8, 1.3); this._orbit = THREE.MathUtils.clamp(this._orbit - (mx - this._pinch0.mx) * 0.004, -0.4, 0.4); }
+        if (this._pinch0) { this._zoomT = THREE.MathUtils.clamp(this._zoomT * (this._pinch0.d / d), 0.5, 3.2); this._orbit = THREE.MathUtils.clamp(this._orbit - (mx - this._pinch0.mx) * 0.005, -0.9, 0.9); }
         this._pinch0 = { d, mx }; p.moved = true; return;
       }
-      if (p.btn === 2) { this._orbit = THREE.MathUtils.clamp(this._orbit - dx * 0.004, -0.4, 0.4); p.moved = true; return; }
+      if (p.btn === 2) { this._orbit = THREE.MathUtils.clamp(this._orbit - dx * 0.005, -0.9, 0.9); p.moved = true; return; }
       if (Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 10) { p.moved = true; if (p.lp) { clearTimeout(p.lp); p.lp = null; } }
       if (p.onCat && p.moved && p.mode !== "colo" && p.mode !== "irritado") {
         if (p.mode !== "pet") { p.mode = "pet"; this._beginPet(); }
@@ -105,7 +105,7 @@ export const interactionMethods = {
       else if (p.mode === "colo") this._endColo();
       else if (!p.moved && !p.mode && this._ptrs.size === 0 && performance.now() - p.t < 500 && p.btn !== 2) { const [px, py] = local(e); this._tap(px, py); }
     };
-    const wheel = (e) => { e.preventDefault(); this._zoom = THREE.MathUtils.clamp(this._zoom * (e.deltaY > 0 ? 1.06 : 0.94), 0.8, 1.3); };
+    const wheel = (e) => { e.preventDefault(); this._zoomT = THREE.MathUtils.clamp(this._zoomT * (e.deltaY > 0 ? 1.09 : 0.92), 0.5, 3.2); };
     c.addEventListener("pointerdown", down); c.addEventListener("pointermove", move); c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up);
     c.addEventListener("wheel", wheel, { passive: false }); c.addEventListener("contextmenu", (e) => e.preventDefault());
     this._unbind = () => { c.removeEventListener("pointerdown", down); c.removeEventListener("pointermove", move); c.removeEventListener("pointerup", up); c.removeEventListener("pointercancel", up); c.removeEventListener("wheel", wheel); };
@@ -301,9 +301,7 @@ export const interactionMethods = {
     const gen = this._busy(), a = this.actor;
     const rounds = toy.kind === "bolinha" ? 4 : 2;
     for (let i = 0; i < rounds && this._alive(gen); i++) {
-      a.play("stalk");
-      await a.moveTo(toy.x, toy.z, { speed: toy.kind === "bolinha" ? a.runSpeed() : a.walkSpeed(), timeoutS: 6 });
-      if (!this._alive(gen)) return;
+      if (!(await this._huntApproach(toy.x, toy.z, gen))) return;
       const tgt = V(toy.x, 0.04, toy.z);
       a.lookAt(tgt); a.play(i % 2 ? "attack" : "jump", { target: tgt }); pop(); this._vib(15);
       await this.wait(0.35); if (!this._alive(gen)) return;

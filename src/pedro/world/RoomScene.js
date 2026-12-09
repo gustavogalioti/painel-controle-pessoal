@@ -143,7 +143,7 @@ export function buildRoom() {
     const lid = box(0.7, 0.05, 0.46, shell, { y: 0, z: -0.46, parent: g }); lid.rotation.x = -1.7; lid.position.set(0, 0.35, -0.3); }
 
   // ---- poltrona preta
-  { const g = new THREE.Group(); g.position.set(-W / 2 + 0.5, 0, POIS.poltrona.z - 0.15); g.rotation.y = Math.PI / 2 - 0.15; root.add(g);
+  { const g = new THREE.Group(); g.position.set(-1.4, 0, -1.1); g.rotation.y = Math.PI / 2 - 0.15; root.add(g);
     const fab = std(0x1b1a1c, 1);
     box(0.78, 0.2, 0.7, fab, { y: 0.18, parent: g }); box(0.78, 0.5, 0.18, fab, { y: 0.3, z: -0.3, parent: g });
     box(0.16, 0.3, 0.64, fab, { x: 0.32, y: 0.18, parent: g }); box(0.16, 0.3, 0.64, fab, { x: -0.32, y: 0.18, parent: g });
@@ -180,12 +180,14 @@ export function buildRoom() {
 
   // ---- abajur (mesinha ao lado da poltrona) com luz noturna
   const lampLight = new THREE.PointLight(0xffc27a, 0, 4, 1.4);
-  { const g = new THREE.Group(); g.position.set(-W / 2 + 0.3, 0, POIS.poltrona.z - 0.85); root.add(g);
+  { const g = new THREE.Group(); g.position.set(-1.6, 0, -1.72); root.add(g);
     cyl(0.17, 0.17, 0.42, std(0xb08a5a, 0.7), { parent: g });
     cyl(0.025, 0.025, 0.25, std(0x3a3a3a, 0.4), { y: 0.42, parent: g }, 8);
     const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 0.2, 20, 1, true), new THREE.MeshStandardMaterial({ color: 0xf4dcb0, emissive: 0xffb866, emissiveIntensity: 0, side: THREE.DoubleSide, roughness: 0.9 }));
     shade.position.y = 0.78; g.add(shade); lampLight.position.set(0, 0.8, 0); g.add(lampLight); root.userData.lampShade = shade; }
 
+  // paredes nunca ficam translúcidas (a câmera fica sempre dentro); só os móveis "somem" quando atrapalham a vista
+  root.traverse((m) => { if (m.isMesh && m.material === wallMat) m.userData.noOcc = true; });
   root.userData.lampLight = lampLight;
   root.userData.outside = outside;
   root.userData.shadowers = shadowers;

@@ -70,7 +70,7 @@ export function buildYard() {
     sway.push({ obj: stems, amp: 0.1, ph: i });
   });
   // arbustos
-  [[3.2, -2.0, 0.45], [6.4, -2.1, 0.55], [6.45, 1.9, 0.5]].forEach(([x, z, r], i) => add(new THREE.Mesh(new THREE.SphereGeometry(r, 12, 9), std(0x468c3d, 1)), { x, y: r * 0.7, z }));
+  [[2.3, -2.1, 0.4], [6.4, -2.1, 0.55], [6.45, 1.9, 0.5]].forEach(([x, z, r], i) => add(new THREE.Mesh(new THREE.SphereGeometry(r, 12, 9), std(0x468c3d, 1)), { x, y: r * 0.7, z }));
   // pedra de sol
   { const p = POIS.pedra; const m = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 8), std(0x9a9a98, 0.95)); m.scale.set(1.2, 0.35, 0.95); add(m, { x: p.x, y: 0.1, z: p.z }); }
 
