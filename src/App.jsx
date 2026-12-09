@@ -7881,6 +7881,12 @@ const c2lzFileKey = (id,i) => `c2lz_file_${id}_${i}`;
 const c2lzSize = b => b<1024 ? `${b} B` : b<1048576 ? `${Math.round(b/1024)} KB` : `${(b/1048576).toFixed(1)} MB`;
 const c2lzExt = n => (String(n||"").split(".").pop()||"").toLowerCase();
 const c2lzNorm = s => String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"");
+const c2lzSaveBlob = (blob,name) => { const href=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=href; a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(href),10000); };
+async function c2lzLoad(n) { let data=""; for (let i=0;i<(n.chunks||1);i++) { const part = await KV.getStrict(c2lzFileKey(n.id,i)); if (!part) throw new Error("parte ausente"); data += part; } return data; }
+const c2lzThumb = (file,max=240) => new Promise(res=>{ const u=URL.createObjectURL(file); const im=new Image();
+  im.onload=()=>{ const k=Math.min(1,max/Math.max(im.width,im.height)); const c=document.createElement("canvas"); c.width=Math.max(1,Math.round(im.width*k)); c.height=Math.max(1,Math.round(im.height*k));
+    c.getContext("2d").drawImage(im,0,0,c.width,c.height); URL.revokeObjectURL(u); try{res(c.toDataURL("image/jpeg",0.7));}catch{res("");} };
+  im.onerror=()=>{URL.revokeObjectURL(u);res("");}; im.src=u; });
 const c2lzParseTags = s => [...new Set(String(s||"").split(",").map(t=>t.trim()).filter(Boolean))];
 
 function C2LZNodeModal({ node, folders, allTags, parentId, onSave, onClose }) {
@@ -7893,7 +7899,21 @@ function C2LZNodeModal({ node, folders, allTags, parentId, onSave, onClose }) {
   const [parent, setParent] = useState(node ? (node.parentId||"") : (parentId||""));
   const [file, setFile] = useState(null);
   const [err, setErr] = useState("");
+  const [body, setBody] = useState("");
+  const [bodyReady, setBodyReady] = useState(!(node && node.kind==="text"));
   const fileRef = useRef(null);
+  useEffect(()=>{ if (node && node.kind==="text") c2lzLoad(node).then(t=>{setBody(t);setBodyReady(true);}).catch(()=>setErr("Não foi possível carregar o texto.")); },[]); // eslint-disable-line
+  const pickImage = f => {
+    if (!f) return;
+    if (f.size > C2LZ_MAX_BYTES) { setErr(`Imagem de ${c2lzSize(f.size)} — o limite é ${c2lzSize(C2LZ_MAX_BYTES)}.`); return; }
+    setErr(""); setFile(f); setKind("image");
+    if (!title.trim()) setTitle((f.name||"Imagem").replace(/\.[^.]+$/,"") || "Imagem");
+  };
+  const onPaste = e => {
+    if (editing) return;
+    const it = [...(e.clipboardData?.items||[])].find(x=>x.type && x.type.startsWith("image/"));
+    if (it) { e.preventDefault(); pickImage(it.getAsFile()); }
+  };
 
   const pickFile = e => {
     const f = e.target.files && e.target.files[0]; if (!f) return;
@@ -7905,28 +7925,31 @@ function C2LZNodeModal({ node, folders, allTags, parentId, onSave, onClose }) {
     if (!title.trim()) { setErr("Dê um título."); return; }
     if (kind==="link" && !url.trim()) { setErr("Informe o link."); return; }
     if (kind==="file" && !editing && !file) { setErr("Escolha um arquivo."); return; }
+    if (kind==="image" && !editing && !file) { setErr("Escolha ou cole uma imagem."); return; }
+    if (kind==="text" && !bodyReady) { setErr("Aguarde o texto carregar."); return; }
+    if (kind==="text" && !body.trim()) { setErr("Escreva o texto."); return; }
     let finalUrl = url.trim();
     if (kind==="link" && !/^https?:\/\//i.test(finalUrl)) finalUrl = "https://"+finalUrl;
-    onSave({ kind, title:title.trim(), url:finalUrl, tags:c2lzParseTags(tags), icon, parentId:parent||null, file });
+    onSave({ kind, title:title.trim(), url:finalUrl, tags:c2lzParseTags(tags), icon, parentId:parent||null, file, body });
   };
   const addTag = t => { const cur = c2lzParseTags(tags); if (!cur.includes(t)) setTags([...cur,t].join(", ")); };
   const lbl = {fontSize:12,color:"var(--text-3)",display:"block",marginBottom:6};
 
   return (
     <Modal title={editing ? "Editar tile" : "Novo tile C2LZ"} onClose={onClose}>
-      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+      <div style={{display:"flex",flexDirection:"column",gap:14}} onPaste={onPaste}>
         {!editing && (
-          <div style={{display:"flex",gap:8}}>
-            {[["link","🔗 Link"],["folder","📂 Página"],["file","📎 Arquivo"]].map(([k,l])=>(
-              <button key={k} onClick={()=>{setKind(k); if(k==="folder"&&icon==="link") setIcon("folder"); if(k==="link"&&icon==="folder") setIcon("link");}}
-                style={{flex:1,padding:"10px 6px",borderRadius:10,border:`1px solid ${kind===k?"var(--accent)":"var(--border)"}`,
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+            {[["link","🔗 Link"],["folder","📂 Página"],["file","📎 Arquivo"],["text","📝 Texto"],["image","🖼 Imagem"]].map(([k,l])=>(
+              <button key={k} onClick={()=>{setKind(k); setFile(null); setErr(""); if(k==="folder"&&icon==="link") setIcon("folder"); if(k==="link"&&icon==="folder") setIcon("link"); if(k==="text"&&(icon==="link"||icon==="folder")) setIcon("list"); if((k==="link")&&icon==="list") setIcon("link");}}
+                style={{flex:"1 1 30%",padding:"10px 6px",borderRadius:10,border:`1px solid ${kind===k?"var(--accent)":"var(--border)"}`,
                   background:kind===k?"var(--accent)":"var(--bg-input)",color:kind===k?"#fff":"var(--text-2)",fontWeight:700,fontSize:13,cursor:"pointer"}}>{l}</button>
             ))}
           </div>
         )}
         <div>
           <label style={lbl}>Título</label>
-          <input style={inp} value={title} onChange={e=>setTitle(e.target.value)} placeholder={kind==="file"?"Nome do arquivo":kind==="folder"?"Ex: Clientes":"Ex: Meu Site"}/>
+          <input style={inp} value={title} onChange={e=>setTitle(e.target.value)} placeholder={kind==="file"?"Nome do arquivo":kind==="image"?"Nome da imagem":kind==="text"?"Título do texto":kind==="folder"?"Ex: Clientes":"Ex: Meu Site"}/>
         </div>
         {kind==="link" && (
           <div>
@@ -7943,7 +7966,22 @@ function C2LZNodeModal({ node, folders, allTags, parentId, onSave, onClose }) {
             </button>
           </div>
         )}
-        {kind!=="file" && (
+        {kind==="text" && (
+          <div>
+            <label style={lbl}>Texto</label>
+            <textarea style={{...inp,minHeight:180,resize:"vertical",fontFamily:"inherit",lineHeight:1.5}} value={body} onChange={e=>setBody(e.target.value)} placeholder={bodyReady?"Escreva ou cole aqui...":"Carregando..."} disabled={!bodyReady}/>
+          </div>
+        )}
+        {kind==="image" && !editing && (
+          <div>
+            <label style={lbl}>Imagem (até {c2lzSize(C2LZ_MAX_BYTES)}) — dá para colar com Ctrl+V</label>
+            <input ref={fileRef} type="file" accept="image/*" onChange={e=>{pickImage(e.target.files&&e.target.files[0]); e.target.value="";}} style={{display:"none"}}/>
+            <button onClick={()=>fileRef.current&&fileRef.current.click()} style={{...inp,textAlign:"left",cursor:"pointer"}}>
+              {file ? `🖼 ${file.name||"imagem colada"} (${c2lzSize(file.size)})` : "Escolher imagem..."}
+            </button>
+          </div>
+        )}
+        {kind!=="file" && kind!=="image" && (
           <div>
             <label style={lbl}>Emblema</label>
             <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:8}}>
@@ -7983,6 +8021,45 @@ function C2LZNodeModal({ node, folders, allTags, parentId, onSave, onClose }) {
   );
 }
 
+function C2LZViewer({ node, onClose, onEdit }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState("");
+  const [copied, setCopied] = useState(false);
+  useEffect(()=>{
+    let on = true, href = null;
+    c2lzLoad(node).then(async d=>{
+      if (!on) return;
+      if (node.kind==="image") { const b = await (await fetch(d)).blob(); if (!on) return; href = URL.createObjectURL(b); setData({blob:b, href}); }
+      else setData({text:d});
+    }).catch(()=>{ if (on) setErr("Conteúdo não encontrado."); });
+    return ()=>{ on=false; if (href) URL.revokeObjectURL(href); };
+  },[node.id]); // eslint-disable-line
+  const dl = () => {
+    if (!data) return;
+    if (node.kind==="image") c2lzSaveBlob(data.blob, node.fileName||`${node.title}.png`);
+    else c2lzSaveBlob(new Blob([data.text],{type:"text/plain;charset=utf-8"}), `${node.title.replace(/[\\/:*?"<>|]/g,"-")}.txt`);
+  };
+  const copy = async () => { try { await navigator.clipboard.writeText(data.text); setCopied(true); setTimeout(()=>setCopied(false),1500); } catch { alert("Não foi possível copiar."); } };
+  return (
+    <Modal title={node.title} onClose={onClose} wide>
+      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+        {err && <div style={{fontSize:13,color:"var(--red,#dc2626)"}}>{err}</div>}
+        {!err && !data && <div style={{fontSize:13,color:"var(--text-3)"}}>⏳ carregando...</div>}
+        {data && node.kind==="image" && <img src={data.href} alt={node.title} style={{maxWidth:"100%",maxHeight:"60vh",objectFit:"contain",borderRadius:12,alignSelf:"center"}}/>}
+        {data && node.kind==="text" && (
+          <div style={{whiteSpace:"pre-wrap",wordBreak:"break-word",fontSize:14,lineHeight:1.6,color:"var(--text-1)",background:"var(--bg-input)",borderRadius:12,padding:14,maxHeight:"55vh",overflowY:"auto"}}>{data.text}</div>
+        )}
+        {(node.tags||[]).length>0 && <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{node.tags.map(t=><span key={t} style={{fontSize:11,background:"var(--bg-input)",borderRadius:10,padding:"2px 10px",color:"var(--text-2)"}}>#{t}</span>)}</div>}
+        <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+          <button onClick={dl} disabled={!data} style={{...btn(),flex:"1 1 120px"}}>⬇ Baixar{node.kind==="text"?" .txt":""}</button>
+          {node.kind==="text" && <button onClick={copy} disabled={!data} style={{...btn(),flex:"1 1 120px"}}>{copied?"✓ Copiado":"Copiar"}</button>}
+          <button onClick={onEdit} style={{...btn(),flex:"1 1 120px"}}>Editar</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function C2LZPage() {
   const [nodes, setNodes, synced] = useKV("c2lz_nodes_v1", []);
   const list = Array.isArray(nodes) ? nodes : [];
@@ -7992,6 +8069,7 @@ function C2LZPage() {
   const [modal, setModal] = useState(null); // {node?}
   const [busy, setBusy] = useState(null);   // texto de progresso
   const [dlId, setDlId] = useState(null);
+  const [viewerId, setViewerId] = useState(null);
 
   const byId = useMemo(()=>Object.fromEntries(list.map(n=>[n.id,n])),[list]);
   const pathOf = id => { const out=[]; let cur=byId[id]; let g=0; while(cur && g++<50){ out.unshift(cur); cur=cur.parentId?byId[cur.parentId]:null; } return out; };
@@ -8003,33 +8081,45 @@ function C2LZPage() {
   const allTags = useMemo(()=>{ const m={}; list.forEach(n=>(n.tags||[]).forEach(t=>{m[t]=(m[t]||0)+1;})); return Object.entries(m).sort((a,b)=>b[1]-a[1]).map(([t])=>t); },[list]);
 
   const searching = !!(q.trim() || tagF);
-  const order = {folder:0, link:1, file:2};
+  const order = {folder:0, link:1, text:2, image:3, file:4};
   const visible = (searching
     ? list.filter(n=>{
         if (tagF && !(n.tags||[]).includes(tagF)) return false;
         if (!q.trim()) return true;
-        const hay = c2lzNorm([n.title,n.url,n.fileName,(n.tags||[]).join(" ")].join(" "));
+        const hay = c2lzNorm([n.title,n.url,n.fileName,n.preview,(n.tags||[]).join(" ")].join(" "));
         return q.trim().split(/\s+/).every(w=>hay.includes(c2lzNorm(w)));
       })
     : list.filter(n=>(n.parentId||null)===folderId)
   ).sort((a,b)=>(order[a.kind]-order[b.kind]) || ((a.created||0)-(b.created||0)));
 
-  const uploadFile = async (id, f) => {
-    const dataUrl = await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(f); });
-    const total = Math.ceil(dataUrl.length / C2LZ_CHUNK);
+  const uploadString = async (id, str, label) => {
+    const total = Math.max(1, Math.ceil(str.length / C2LZ_CHUNK));
     for (let i=0;i<total;i++) {
-      setBusy(`Enviando ${f.name} (${i+1}/${total})...`);
-      const ok = await KV.set(c2lzFileKey(id,i), dataUrl.slice(i*C2LZ_CHUNK,(i+1)*C2LZ_CHUNK));
+      setBusy(`Enviando ${label} (${i+1}/${total})...`);
+      const ok = await KV.set(c2lzFileKey(id,i), str.slice(i*C2LZ_CHUNK,(i+1)*C2LZ_CHUNK));
       if (!ok) { for (let j=0;j<=i;j++) KV.del(c2lzFileKey(id,j)); throw new Error("falha no envio"); }
     }
     return total;
+  };
+  const uploadFile = async (id, f) => {
+    const dataUrl = await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(f); });
+    return uploadString(id, dataUrl, f.name||"imagem");
   };
 
   const handleSave = async (d) => {
     const m = modal; setModal(null);
     if (m && m.node) {
+      let extra = {};
+      if (m.node.kind==="text") {
+        try {
+          const total = await uploadString(m.node.id, d.body, "texto");
+          for (let i=total;i<(m.node.chunks||1);i++) KV.del(c2lzFileKey(m.node.id,i));
+          extra = { chunks:total, preview:d.body.slice(0,140), fileSize:d.body.length, icon:d.icon };
+        } catch { alert("Não foi possível salvar o texto. Tente novamente."); setBusy(null); return; }
+        setBusy(null);
+      }
       setNodes(prev=>(Array.isArray(prev)?prev:[]).map(n=>n.id===m.node.id ? { ...n, title:d.title, tags:d.tags, parentId:d.parentId,
-        ...(n.kind==="link" ? {url:d.url, icon:d.icon} : n.kind==="folder" ? {icon:d.icon} : {}) } : n));
+        ...(n.kind==="link" ? {url:d.url, icon:d.icon} : n.kind==="folder" ? {icon:d.icon} : {}), ...extra } : n));
       return;
     }
     const id = "c2_"+Date.now();
@@ -8039,11 +8129,19 @@ function C2LZPage() {
       if (d.kind==="file") {
         const chunks = await uploadFile(id, d.file);
         node = { ...base, icon:"doc", fileName:d.file.name, fileSize:d.file.size, fileType:d.file.type, chunks };
+      } else if (d.kind==="image") {
+        setBusy("Preparando imagem...");
+        const thumb = await c2lzThumb(d.file);
+        const chunks = await uploadFile(id, d.file);
+        node = { ...base, icon:"image", color:nextTileColor(list.length), fileName:d.file.name||(d.title+".png"), fileSize:d.file.size, fileType:d.file.type, chunks, thumb };
+      } else if (d.kind==="text") {
+        const chunks = await uploadString(id, d.body, "texto");
+        node = { ...base, icon:d.icon, color:nextTileColor(list.length), chunks, preview:d.body.slice(0,140), fileSize:d.body.length };
       } else {
         node = { ...base, icon:d.icon, color:nextTileColor(list.length), ...(d.kind==="link"?{url:d.url}:{}) };
       }
       setNodes(prev=>[...(Array.isArray(prev)?prev:[]), node]);
-    } catch { alert("Não foi possível enviar o arquivo. Tente novamente."); }
+    } catch { alert("Não foi possível enviar. Tente novamente."); }
     setBusy(null);
   };
 
@@ -8051,23 +8149,16 @@ function C2LZPage() {
     const ids = []; const walk = id=>{ ids.push(id); list.filter(x=>x.parentId===id).forEach(c=>walk(c.id)); }; walk(n.id);
     const extra = ids.length-1;
     if (!confirm(n.kind==="folder" ? `Apagar a página "${n.title}"${extra?` e os ${extra} itens dentro dela`:""}?` : `Apagar "${n.title}"?`)) return;
-    ids.forEach(id=>{ const x=byId[id]; if (x && x.kind==="file") for (let i=0;i<(x.chunks||1);i++) KV.del(c2lzFileKey(id,i)); });
+    ids.forEach(id=>{ const x=byId[id]; if (x && x.kind!=="link" && x.kind!=="folder") for (let i=0;i<(x.chunks||1);i++) KV.del(c2lzFileKey(id,i)); });
     setNodes(prev=>(Array.isArray(prev)?prev:[]).filter(x=>!ids.includes(x.id)));
   };
 
   const download = async (n) => {
     setDlId(n.id);
     try {
-      let data = "";
-      for (let i=0;i<(n.chunks||1);i++) {
-        const part = await KV.getStrict(c2lzFileKey(n.id,i));
-        if (!part) throw new Error("parte ausente");
-        data += part;
-      }
+      const data = await c2lzLoad(n);
       const blob = await (await fetch(data)).blob();
-      const href = URL.createObjectURL(blob);
-      const a = document.createElement("a"); a.href=href; a.download=n.fileName||n.title; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(()=>URL.revokeObjectURL(href), 10000);
+      c2lzSaveBlob(blob, n.fileName||n.title);
     } catch { alert("Arquivo não encontrado ou falha ao baixar."); }
     setDlId(null);
   };
@@ -8075,12 +8166,15 @@ function C2LZPage() {
   const open = (n) => {
     if (n.kind==="folder") { setFolderId(n.id); setQ(""); setTagF(null); }
     else if (n.kind==="link") window.open(n.url,"_blank","noopener,noreferrer");
+    else if (n.kind==="text" || n.kind==="image") setViewerId(n.id);
     else download(n);
   };
 
   const smallBtn = {width:22,height:22,borderRadius:"50%",background:"rgba(0,0,0,0.35)",border:"1px solid rgba(255,255,255,0.45)",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"};
   const subOf = n => n.kind==="folder" ? `${list.filter(x=>x.parentId===n.id).length} itens`
     : n.kind==="file" ? `${c2lzExt(n.fileName).toUpperCase()} · ${c2lzSize(n.fileSize||0)}`
+    : n.kind==="image" ? `Imagem · ${c2lzSize(n.fileSize||0)}`
+    : n.kind==="text" ? (n.preview||"Texto").replace(/\s+/g," ").slice(0,60)
     : (()=>{ try { return new URL(n.url).hostname.replace(/^www\./,""); } catch { return n.url; } })();
 
   return (
@@ -8131,12 +8225,12 @@ function C2LZPage() {
           const ext = c2lzExt(n.fileName);
           const color = n.kind==="file" ? (C2LZ_EXT_COLOR[ext]||"#334155") : (n.color||"#1a3a5c");
           return (
-            <div key={n.id} className="hov-host" onClick={()=>open(n)} style={{...homeCardStyle(color), minHeight:150, alignItems:"center", justifyContent:"center", textAlign:"center", cursor:"pointer"}}>
+            <div key={n.id} className="hov-host" onClick={()=>open(n)} style={{...homeCardStyle(color), ...(n.thumb?{backgroundImage:`linear-gradient(rgba(8,16,28,0.25),rgba(8,16,28,0.75)), url(${n.thumb})`,backgroundSize:"cover",backgroundPosition:"center"}:{}), minHeight:150, alignItems:"center", justifyContent:"center", textAlign:"center", cursor:"pointer"}}>
               <div className="hov-x" style={{position:"absolute",top:10,right:10,display:"flex",gap:6,zIndex:5}}>
                 <button title="Editar" onClick={e=>{e.stopPropagation();setModal({node:n});}} style={smallBtn}><Icon path={I.edit} size={11} color="#fff"/></button>
                 <button title="Apagar" onClick={e=>{e.stopPropagation();removeNode(n);}} style={smallBtn}><Icon path={I.x} size={11} color="#fff"/></button>
               </div>
-              <Icon path={I[n.kind==="file"?"doc":(n.icon||"link")]} size={32} color="rgba(255,255,255,0.9)"/>
+              {!n.thumb && <Icon path={I[n.kind==="file"?"doc":(n.icon||"link")]} size={32} color="rgba(255,255,255,0.9)"/>}
               <div style={{fontWeight:800,fontSize:14,marginTop:12,wordBreak:"break-word"}}>{n.title}</div>
               <div style={{fontSize:11,color:"rgba(255,255,255,0.7)",marginTop:2}}>
                 {dlId===n.id ? "⏳ baixando..." : n.kind==="file" ? `⬇ ${subOf(n)}` : subOf(n)}
@@ -8159,6 +8253,9 @@ function C2LZPage() {
       </div>
       {searching && visible.length===0 && <div style={{textAlign:"center",padding:"40px 0",color:"var(--text-3)",fontSize:14}}>Nada encontrado.</div>}
 
+      {viewerId && byId[viewerId] && (
+        <C2LZViewer node={byId[viewerId]} onClose={()=>setViewerId(null)} onEdit={()=>{ const n=byId[viewerId]; setViewerId(null); setModal({node:n}); }}/>
+      )}
       {modal && (
         <C2LZNodeModal key={modal.node?modal.node.id:"new"} node={modal.node} allTags={allTags}
           folders={folderOptions(modal.node?modal.node.id:null)} parentId={folderId}
@@ -8171,7 +8268,7 @@ function C2LZPage() {
 function C2LZCard({ onClick }) {
   const [nodes] = useKV("c2lz_nodes_v1", []);
   const arr = Array.isArray(nodes) ? nodes : [];
-  const files = arr.filter(n=>n.kind==="file").length;
+  const files = arr.filter(n=>n.kind==="file"||n.kind==="image").length;
   return (
     <div onClick={onClick} style={{...homeCardStyle("#0f2b46"), height:"100%"}}>
       <CardHeader icon="folder" label="C2LZ"/>
