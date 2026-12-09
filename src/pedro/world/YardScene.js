@@ -3,6 +3,7 @@
 // vasos de flores, comedouro de passarinhos, pedra, borboletas e passarinhos animados, nuvens, chuva e vento.
 import * as THREE from "three";
 import { ROOM, YARD, POIS } from "./pois.js";
+import { decorarQuintal, makeBorboleta, blob } from "./detalhes.js";
 
 const rnd = (seed) => { let a = seed; return () => (a = (a * 16807) % 2147483647) / 2147483647; };
 function canvasTex(w, h, draw, repeat) {
@@ -12,8 +13,8 @@ function canvasTex(w, h, draw, repeat) {
   t.anisotropy = 4; return t;
 }
 const grassTexture = () => canvasTex(256, 256, (g, w, h) => {
-  const r = rnd(21); g.fillStyle = "#6fae52"; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 5000; i++) { const t = r(); g.fillStyle = t > 0.6 ? `rgba(120,190,80,${0.25 + r() * 0.3})` : `rgba(50,110,40,${0.2 + r() * 0.3})`; g.fillRect(r() * w, r() * h, 1.5, 3 + r() * 5); }
+  const r = rnd(21); g.fillStyle = "#5cb84a"; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 5000; i++) { const t = r(); g.fillStyle = t > 0.6 ? `rgba(150,220,80,${0.25 + r() * 0.3})` : `rgba(40,130,50,${0.2 + r() * 0.3})`; g.fillRect(r() * w, r() * h, 1.5, 3 + r() * 5); }
 }, [3, 3]);
 const deckTexture = () => canvasTex(256, 256, (g, w, h) => {
   const r = rnd(8); const n = 6, ph = h / n;
@@ -32,11 +33,7 @@ export function buildYard() {
   // ---- gramado
   const grass = new THREE.Mesh(new THREE.PlaneGeometry(W + 2.6, D + 2.2), std(0xffffff, 1, { map: grassTexture() }));
   grass.rotation.x = -Math.PI / 2; grass.position.set(cx + 0.6, -0.002, 0); grass.receiveShadow = true; root.add(grass);
-  // tufos de grama (instanciados)
-  { const geo = new THREE.ConeGeometry(0.014, 0.075, 4); geo.translate(0, 0.037, 0);
-    const im = new THREE.InstancedMesh(geo, std(0x4f9a3f, 1), 520); const m = new THREE.Matrix4(), r = rnd(5), q = new THREE.Quaternion(), e = new THREE.Euler();
-    for (let i = 0; i < 520; i++) { e.set((r() - 0.5) * 0.4, r() * 6, (r() - 0.5) * 0.4); q.setFromEuler(e); m.compose(new THREE.Vector3(YARD.x0 + 1.9 + r() * (W - 2.2), 0, YARD.z0 + 0.2 + r() * (D - 0.4)), q, new THREE.Vector3(1, 0.7 + r() * 0.9, 1)); im.setMatrixAt(i, m); }
-    im.receiveShadow = true; root.add(im); }
+  { const longe = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshBasicMaterial({ color: 0x4c9f55, fog: false })); longe.rotation.x = -Math.PI / 2; longe.position.set(cx, -0.05, 0); root.add(longe); root.userData.chaoLonge = longe; }
   // caminho de pedras da porta ao gramado
   const stone = std(0xb9b2a4, 0.95);
   [[3.9, 0.9], [4.35, 0.55], [4.8, 0.2]].forEach(([x, z]) => add(new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.19, 0.03, 12), stone), { x, y: 0.012, z, cast: false }));
@@ -48,25 +45,31 @@ export function buildYard() {
   box(0.7, 0.012, 0.45, std(0xa8483c, 1), { x: 2.5, y: 0.03, z: 0.7, cast: false });
 
   // ---- cerca (fundos e direita)
-  const wood = std(0xe8dcc3, 0.9);
+  const wood = std(0xfff0d0, 0.85);
   for (let x = YARD.x0 + 0.1; x <= YARD.x1; x += 0.22) box(0.14, 1.15 + ((x * 7) % 0.1), 0.03, wood, { x, z: YARD.z0 });
   for (let z = YARD.z0; z <= YARD.z1; z += 0.22) box(0.03, 1.15 + ((z * 7) % 0.1), 0.14, wood, { x: YARD.x1, z });
   box(W, 0.05, 0.05, wood, { x: cx, y: 0.3, z: YARD.z0 - 0.02, cast: false }); box(W, 0.05, 0.05, wood, { x: cx, y: 0.8, z: YARD.z0 - 0.02, cast: false });
 
-  // ---- árvore (sombra) em POIS.arvore
-  { const t = POIS.arvore;
-    cyl(0.11, 0.16, 1.7, std(0x6b4a2f, 1), { x: t.x + 0.45, z: t.z - 0.1 }, 10);
-    const leaves = new THREE.Group(); leaves.position.set(t.x + 0.45, 1.9, t.z - 0.1); root.add(leaves);
-    [[0, 0.2, 0, 0.85], [0.55, -0.1, 0.1, 0.62], [-0.5, 0, -0.2, 0.68], [0.1, 0.5, 0.4, 0.58], [-0.2, 0.1, 0.55, 0.55]].forEach(([x, y, z, r], i) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), std(i % 2 ? 0x4f9a46 : 0x5fae55, 0.95)); add(m, { x, y, z, parent: leaves }); });
+  // ---- árvore frutífera (sombra) em POIS.arvore: tronco com galhos, copa em vários tufos e frutinhas
+  { const t = POIS.arvore, tx = t.x + 0.45, tz = t.z - 0.1, casca = std(0x7a5232, 0.95);
+    const tronco = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.17, 1.7, 10), casca); add(tronco, { x: tx, y: 0.85, z: tz });
+    [[0.5, 1.35, 0.1, 0.6], [-0.45, 1.5, -0.15, -0.55], [0.1, 1.6, 0.45, 0.2]].forEach(([dx, y, dz, rz]) => { const ramo = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 0.7, 6), casca); ramo.position.set(tx + dx * 0.5, y, tz + dz * 0.5); ramo.rotation.set(dz * 1.2, 0, -rz); ramo.castShadow = true; root.add(ramo); });
+    const leaves = new THREE.Group(); leaves.position.set(tx, 1.95, tz); root.add(leaves);
+    const verdes = [0x3fae4a, 0x58c24f, 0x2f9a45, 0x6fd45a, 0x49b94f];
+    [[0, 0.25, 0, 0.78], [0.6, -0.05, 0.1, 0.58], [-0.55, 0.0, -0.2, 0.62], [0.1, 0.55, 0.4, 0.5], [-0.25, 0.1, 0.6, 0.5], [0.4, 0.35, -0.5, 0.46], [-0.1, 0.62, -0.3, 0.42]].forEach(([x, y, z, r], i) => {
+      const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), std(verdes[i % verdes.length], 0.85)); add(m, { x, y, z, parent: leaves }); });
+    const frutas = new THREE.InstancedMesh(new THREE.SphereGeometry(0.045, 8, 6), std(0xe63946, 0.5), 9), fm = new THREE.Matrix4(), rr = rnd(13);
+    for (let i = 0; i < 9; i++) { const a = rr() * 6.28, rad = 0.55 + rr() * 0.25; fm.makeTranslation(Math.cos(a) * rad, 0.1 + rr() * 0.5, Math.sin(a) * rad); frutas.setMatrixAt(i, fm); }
+    frutas.castShadow = true; leaves.add(frutas);
     sway.push({ obj: leaves, amp: 0.05, ph: 0.3 }); }
 
   // ---- vasos de flores ao longo da cerca dos fundos
-  const potMat = std(0xc2623f, 0.85), flowerCols = [0xf4c542, 0xe0589b, 0xf6f0e6, 0xa273e0];
+  const potMat = std(0xf2724a, 0.7), flowerCols = [0xffd23f, 0xff4f9a, 0xffffff, 0xa86bff];
   [2.9, 3.35, 3.8].forEach((x, i) => {
     const g = new THREE.Group(); g.position.set(x, 0, -2.3); root.add(g);
     cyl(0.12, 0.09, 0.2, potMat, { parent: g }); cyl(0.105, 0.105, 0.02, std(0x3a2a1f, 1), { y: 0.19, parent: g, cast: false });
     const stems = new THREE.Group(); g.add(stems);
-    for (let k = 0; k < 6; k++) { const a = (k / 6) * 6.28, h = 0.28 + (k % 3) * 0.07; const s = cyl(0.006, 0.006, h, std(0x3f8f4a), { x: Math.cos(a) * 0.05, z: Math.sin(a) * 0.05, y: 0.2, parent: stems }, 5); const f = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), std(flowerCols[(i + k) % 4], 0.7)); f.position.set(Math.cos(a) * 0.05, 0.2 + h, Math.sin(a) * 0.05); f.castShadow = true; stems.add(f); }
+    for (let k = 0; k < 6; k++) { const a = (k / 6) * 6.28, h = 0.28 + (k % 3) * 0.07; const s = cyl(0.006, 0.006, h, std(0x3f8f4a), { x: Math.cos(a) * 0.05, z: Math.sin(a) * 0.05, y: 0.2, parent: stems }, 5); const f = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), std(flowerCols[(i + k) % 4], 0.6)); f.position.set(Math.cos(a) * 0.05, 0.2 + h, Math.sin(a) * 0.05); f.castShadow = true; stems.add(f); }
     sway.push({ obj: stems, amp: 0.1, ph: i });
   });
   // arbustos
@@ -82,14 +85,11 @@ export function buildYard() {
   [[-0.15, -0.11], [0.15, -0.11], [-0.15, 0.11], [0.15, 0.11]].forEach(([dx, dz]) => cyl(0.006, 0.006, 0.26, std(0x6b4a2f), { x: feederPos.x + dx, y: 1.02, z: feederPos.z + dz }, 4));
   root.userData.feederTop = new THREE.Vector3(feederPos.x, 1.05, feederPos.z);
 
-  // ---- borboletas
+  // ---- borboletas (asas com formato, nervuras e borda; ver detalhes.js)
   const butterflies = [];
-  const wingMat = (c) => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide });
-  [0xf2a33a, 0x6ab7e8, 0xf6e45a].forEach((c, i) => {
-    const g = new THREE.Group(); const wl = new THREE.Mesh(new THREE.CircleGeometry(0.05, 8), wingMat(c)), wr = wl.clone();
-    wl.position.x = -0.045; wr.position.x = 0.045; g.add(wl, wr);
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.07, 5), new THREE.MeshBasicMaterial({ color: 0x3a2a1f })); body.rotation.x = Math.PI / 2; g.add(body);
-    root.add(g); butterflies.push({ g, wl, wr, ph: i * 2.1, cx: 3.9 + i * 0.7, cz: 0.8 + (i - 1) * 0.9, r: 0.8 + i * 0.25, h: 0.5 + i * 0.18, sp: 0.5 + i * 0.12 });
+  ["monarca", "azul", "limao", "rosa"].forEach((nome, i) => {
+    const g = makeBorboleta(nome, 1.15); root.add(g);
+    butterflies.push({ g, ph: i * 1.7, cx: 3.9 + i * 0.6, cz: 0.6 + (i - 1.5) * 0.7, r: 0.7 + i * 0.2, h: 0.45 + i * 0.15, sp: 0.45 + i * 0.1 });
   });
 
   // ---- passarinhos (pousam no comedouro, na cerca e na árvore; saem voando de vez em quando)
@@ -130,7 +130,7 @@ export function buildYard() {
     for (const s of sway) { s.obj.rotation.z = Math.sin(t * (1.2 + state.vento * 2) + s.ph) * s.amp * (0.4 + state.vento * 1.6) * k; s.obj.rotation.x = Math.cos(t * 0.9 + s.ph) * s.amp * 0.5 * state.vento * k; }
     for (const b of butterflies) {
       const a = t * b.sp + b.ph; b.g.position.set(b.cx + Math.cos(a) * b.r, b.h + Math.sin(a * 2.3) * 0.12, b.cz + Math.sin(a * 1.3) * b.r * 0.8);
-      b.g.rotation.y = -a + Math.PI / 2; const f = 0.35 + Math.abs(Math.sin(t * 14 + b.ph)) * 1.0; b.wl.rotation.y = f; b.wr.rotation.y = -f;
+      b.g.rotation.y = -a + Math.PI; b.g.rotation.z = Math.sin(a * 1.3) * 0.25; b.g.userData.batida(t + b.ph, 1);
       b.g.visible = state.tipo !== "chuva";
     }
     for (const b of birds) { // máquina de estados simples: pousa -> espera -> voa pra outro poleiro
@@ -142,6 +142,7 @@ export function buildYard() {
     clouds.children.forEach((c, i) => { c.position.x += dt * (0.12 + state.vento * 0.5) * (1 + (i % 3) * 0.2); if (c.position.x > 14) c.position.x = -9; });
     if (rain.visible) { const p = rainGeo.attributes.position.array; for (let i = 0; i < N; i++) { p[i * 3 + 1] -= dt * 5.5; p[i * 3] -= dt * state.vento * 0.8; if (p[i * 3 + 1] < 0) { p[i * 3 + 1] = 4.5; } } rainGeo.attributes.position.needsUpdate = true; }
   };
+  decorarQuintal(root, { add, box, cyl }); // grama em lâminas, flores, revestimento da casa, banco, banho de passarinhos
   root.userData.setWeather({ tipo: "sol", forca: 0.6 });
   return root;
 }

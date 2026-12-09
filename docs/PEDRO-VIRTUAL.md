@@ -277,3 +277,11 @@ As 5 fases da spec estão entregues. Pendências de produto/operação: **ativar
 - **Interface:** necessidades viraram **anéis numa barra lateral direita** (estreita e translúcida), junto de biscoitos e clima; toque num anel mostra nome e %. No computador o chat e a bandeja têm largura máxima de 720 px.
 - **Diagnóstico de fps** agora também por um botão na lojinha ("Mostrar fps e diagnóstico"), porque o app instalado (PWA) não aceita `?pedrodebug` na URL.
 - Testes novos: obstáculos, planejador (400 trajetos sorteados sem atravessar móvel), entrada pela frente da poltrona, alturas e rampa suave.
+
+### PR B — evolução gráfica (mesma linha, mais definição e cor)
+- **Cores vivas:** troquei o tone mapping ACES (que apagava laranjas e verdes) pelo **Neutral** do three.js e subi a saturação da paleta: parede quente, **lambri verde-sálvia com friso**, tapete, poltrona azul com tecido e almofada mostarda, mala azul, caminha coral, cortinas terracota **com dobras**, tigelas coloridas.
+- **Sala mais detalhada** (`world/detalhes.js`): quadros pintados (paisagem e um gatinho), **prateleira com livros coloridos** e vasinho, **planta folhosa de verdade** (no lugar do "balde"), sombras de contato sob os móveis, paisagem distante pintada atrás da janela (colinas, mata e casinhas), que escurece à noite.
+- **Borboletas de verdade:** asas com formato (anterior grande e posterior com "cauda"), nervuras, borda escura com pintinhas, corpo com tórax/abdômen/cabeça e antenas; 4 espécies de cor (monarca, azul, limão, rosa) batendo as asas em torno do corpo.
+- **Céu em degradê** (cúpula) e chão distante verde (acabou o "vazio" além da cerca); cores mudam com hora e clima.
+- **Quintal:** grama em **milhares de lâminas** de cores variadas, **flores** espalhadas (fora do deque), **árvore frutífera** (tronco com galhos, copa em vários tufos, frutinhas), vasos e flores maiores e mais vivos, casa revestida de madeira azul, **banco** de madeira com almofada na varanda e **banho de passarinhos**. O banco e o banho são obstáculos no planejador de rotas.
+- Custo: tudo em geometrias simples e **instanciamento** (grama e flores são 2 draw calls); sem texturas externas.
