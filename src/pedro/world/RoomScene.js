@@ -144,7 +144,7 @@ export function buildRoom() {
 
   // ---- poltrona preta
   { const g = new THREE.Group(); g.position.set(-1.4, 0, -1.1); g.rotation.y = Math.PI / 2 - 0.15; root.add(g);
-    const fab = std(0x2c4a7a, 0.95, { map: canvasTex(64, 64, (g, w, h) => { g.fillStyle = '#31558a'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(255,255,255,0.12)'; for (let i = 0; i < w; i += 4) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, h); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(w, i); g.stroke(); } }, { repeat: [3, 3] }) });
+    const fab = std(0xffffff, 0.95, { map: canvasTex(64, 64, (g, w, h) => { g.fillStyle = '#31558a'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(255,255,255,0.12)'; for (let i = 0; i < w; i += 4) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, h); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(w, i); g.stroke(); } }, { repeat: [3, 3] }) });
     box(0.78, 0.2, 0.7, fab, { y: 0.18, parent: g }); box(0.78, 0.5, 0.18, fab, { y: 0.3, z: -0.3, parent: g });
     box(0.16, 0.3, 0.64, fab, { x: 0.32, y: 0.18, parent: g }); box(0.16, 0.3, 0.64, fab, { x: -0.32, y: 0.18, parent: g });
     [[0.3, 0.3], [-0.3, 0.3], [0.3, -0.25], [-0.3, -0.25]].forEach(([x, z]) => cyl(0.02, 0.016, 0.18, std(0xaaaaaa, 0.3, { metalness: 0.8 }), { x, z, parent: g }, 8)); }

@@ -49,7 +49,7 @@ export class PedroActor {
     const t = this._target;
     if (t) {
       t.t += dt;
-      if (Math.hypot(this.position.x - t.x, this.position.z - t.z) < ARRIVE_R) { this.animal.stop(); t.finish("arrive"); }
+      if (Math.hypot(this.position.x - t.x, this.position.z - t.z) < (t.through ? 0.25 : ARRIVE_R)) { if (!t.through) this.animal.stop(); t.finish("arrive"); }
       else if (t.t > t.timeoutS) { this.animal.stop(); t.finish("timeout"); }
     }
   }
@@ -62,13 +62,15 @@ export class PedroActor {
     const pts = routePoints(this.position, { x, z });
     if (pts.length === 1) return this._moveLeg(x, z, opts);
     const chain = ++this._chain;
-    for (const p of pts) {
-      const r = await this._moveLeg(p.x, p.z, { ...opts, timeoutS: opts.timeoutS ?? 25 });
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      // pontos intermediários: sem freada (a lib para em cada alvo -> andar "pára-e-anda")
+      const r = await this._moveLeg(p.x, p.z, { ...opts, timeoutS: opts.timeoutS ?? 25, through: i < pts.length - 1 });
       if (r === "cancelled" || this._chain !== chain) return "cancelled";
     }
     return "arrive";
   }
-  _moveLeg(x, z, { speed = this.gears.walk || 0.6, timeoutS = 25 } = {}) {
+  _moveLeg(x, z, { speed = this.gears.walk || 0.6, timeoutS = 25, through = false } = {}) {
     this.cancelMove(true);
     const [wx, wz] = clampToWorld(x, z, 0.2), [cx, cz] = pushOut(wx, wz); // nunca dentro de um móvel
     if (Math.hypot(this.position.x - cx, this.position.z - cz) < ARRIVE_R) return Promise.resolve("arrive");
@@ -76,8 +78,10 @@ export class PedroActor {
     return new Promise((resolve) => {
       const finish = (why) => { if (this._moveSeq === seq) { this._moveDone = null; this._target = null; } resolve(why); };
       this._moveDone = finish;
-      this._target = { x: cx, z: cz, t: 0, timeoutS, finish };
-      this.animal.moveTo(new THREE.Vector3(cx, 0, cz), { speed });
+      this._target = { x: cx, z: cz, t: 0, timeoutS, finish, through };
+      let tx = cx, tz = cz;
+      if (through) { const dx = cx - this.position.x, dz = cz - this.position.z, L = Math.hypot(dx, dz) || 1; tx += dx / L * 1.0; tz += dz / L * 1.0; } // alvo da lib além do ponto: nunca freia
+      this.animal.moveTo(new THREE.Vector3(tx, 0, tz), { speed });
     });
   }
   cancelMove(leg = false) { if (!leg) this._chain++; const d = this._moveDone; this._moveDone = null; this._target = null; this._moveSeq++; d?.("cancelled"); }

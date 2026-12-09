@@ -134,7 +134,7 @@ export class PedroScene {
     if (this.yard.userData.chaoLonge) this.yard.userData.chaoLonge.material.color.setHex(0x4c9f55).multiplyScalar(0.1 + 0.9 * dia2);
     const luma = (((L.sky >> 16) & 255) + ((L.sky >> 8) & 255) + (L.sky & 255)) / 3;
     this.room.userData.treeMat.color.setHex(0x5f8f4e).multiplyScalar(0.2 + 0.8 * Math.min(1, luma / 170));
-    this.hemi.color.setHex(L.hemiSky); this.hemi.groundColor.setHex(L.hemiGround); this.hemi.intensity = L.hemiIntensity * wf.hemi;
+    this.hemi.color.setHex(L.hemiSky); this.hemi.groundColor.setHex(L.hemiGround); this.hemi.intensity = L.hemiIntensity * wf.hemi * 1.25;
     // sol entra pela janela dos fundos: azimute -90..90 (esq/dir), elevação em graus
     const az = THREE.MathUtils.degToRad(L.sunAzimuth), el = THREE.MathUtils.degToRad(Math.max(6, L.sunElevation));
     const dist = 9;
@@ -142,7 +142,7 @@ export class PedroScene {
     this.sun.position.set(tx + Math.sin(az) * Math.cos(el) * dist, Math.sin(el) * dist, -Math.cos(az) * Math.cos(el) * dist);
     this.sun.target.position.set(tx, 0, 0);
     this.sun.color.setHex(L.sun); this.sun.intensity = L.sunIntensity * wf.sun; this.sun.visible = this.sun.intensity > 0.02;
-    this.renderer.toneMappingExposure = L.exposure;
+    this.renderer.toneMappingExposure = L.exposure * 1.15;
     this.room.userData.lampLight.intensity = L.lamp * 11;
     this.room.userData.lampShade.material.emissiveIntensity = L.lamp * 1.4;
     this.room.userData.lampLight.visible = L.lamp > 0.03;
@@ -271,10 +271,8 @@ export class PedroScene {
   async _huntApproach(x, z, gen) {
     const a = this.actor, p = a.position, d = Math.hypot(x - p.x, z - p.z);
     if (d > 1.15) { const k = (d - 1.0) / d; await a.moveTo(p.x + (x - p.x) * k, p.z + (z - p.z) * k, { speed: a.runSpeed(), timeoutS: 6 }); if (!this._alive(gen)) return false; }
-    a.play("stalk");
-    await a.moveTo(x, z, { speed: 0.4, timeoutS: 5 });
+    await a.moveTo(x, z, { speed: a.walkSpeed(), timeoutS: 5 });
     if (!this._alive(gen)) return false;
-    a.stopAction("stalk");
     return true;
   }
 
