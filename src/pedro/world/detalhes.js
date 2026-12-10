@@ -113,7 +113,7 @@ export function decorarSala(root) {
   const box = (w, h, d, mat, x, y, z, ry, cast) => add(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat), x, y + h / 2, z, ry, cast);
 
   // lambri verde-sálvia com friso (fundos, esquerda, direita sem a porta)
-  const lamb = std(0x6fbfa6, 0.8, { map: canvasTex(256, 256, (g, w, h) => { g.fillStyle = "#74c4aa"; g.fillRect(0, 0, w, h); g.fillStyle = "rgba(0,0,0,0.12)"; for (let x = 0; x < w; x += 64) g.fillRect(x, 0, 2, h); g.fillStyle = "rgba(255,255,255,0.14)"; for (let x = 2; x < w; x += 64) g.fillRect(x, 0, 2, h); }, { repeat: [6, 1] }) });
+  const lamb = std(0xffffff, 0.8, { map: canvasTex(256, 256, (g, w, h) => { g.fillStyle = "#74c4aa"; g.fillRect(0, 0, w, h); g.fillStyle = "rgba(0,0,0,0.12)"; for (let x = 0; x < w; x += 64) g.fillRect(x, 0, 2, h); g.fillStyle = "rgba(255,255,255,0.14)"; for (let x = 2; x < w; x += 64) g.fillRect(x, 0, 2, h); }, { repeat: [6, 1] }) });
   const friso = std(0xfff4dc, 0.6), HL = 0.72;
   box(W, HL, 0.02, lamb, 0, 0, -D / 2 + 0.012, 0, false); box(W, 0.035, 0.04, friso, 0, HL, -D / 2 + 0.02, 0, false);
   box(0.02, HL, D, lamb, -W / 2 + 0.012, 0, 0, 0, false); box(0.04, 0.035, D, friso, -W / 2 + 0.02, HL, 0, 0, false);
