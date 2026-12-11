@@ -8535,6 +8535,7 @@ Regras:
 function EquipeAcessos({ onClose }) {
   const [tokens, setTokens] = useState(null);
   const [agente, setAgente] = useState("Claude");
+  const [tipo, setTipo] = useState("equipe"); // equipe | mcp
   const [novo, setNovo] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -8551,7 +8552,7 @@ function EquipeAcessos({ onClose }) {
   const ativos = (tokens||[]).filter(t=>!t.revoked_at && (!t.expires_at || Date.parse(t.expires_at)>Date.now()));
   const criar = async () => {
     setBusy(true); setErr(""); setCopiado("");
-    try { const j = await call("POST",{ action:"create", name:agente, preset:"equipe", days:365 }); setNovo(j); await load(); }
+    try { const j = await call("POST",{ action:"create", name:agente, preset:tipo, days:365 }); setNovo({ ...j, tipo }); await load(); }
     catch(e) { setErr("Não foi possível criar: "+e.message); }
     setBusy(false);
   };
@@ -8571,6 +8572,14 @@ function EquipeAcessos({ onClose }) {
           </select>
           <button onClick={criar} disabled={busy} style={{...btn(),flex:"0 0 auto"}}>{busy?"Criando...":"Criar chave"}</button>
         </div>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+          {[["equipe","Só a Equipe","chave de API (Muse, TOQI, Claude)"],["mcp","Completo (link MCP)","Equipe + tarefas, ideias, diário e agenda — para o ChatGPT"]].map(([k,l,d])=>(
+            <button key={k} onClick={()=>setTipo(k)} style={{flex:"1 1 200px",textAlign:"left",padding:"10px 12px",borderRadius:10,cursor:"pointer",
+              border:`1px solid ${tipo===k?"var(--accent)":"var(--border)"}`,background:tipo===k?"var(--accent)":"var(--bg-input)",color:tipo===k?"#fff":"var(--text-2)"}}>
+              <div style={{fontWeight:800,fontSize:13}}>{l}</div><div style={{fontSize:11.5,opacity:0.85}}>{d}</div>
+            </button>
+          ))}
+        </div>
         {novo && (
           <div style={{border:"1px solid var(--accent)",borderRadius:12,padding:14,display:"flex",flexDirection:"column",gap:10}}>
             <div style={{fontSize:13,fontWeight:700}}>Chave de {novo.name}. Copie agora, ela não aparece de novo.</div>
@@ -8579,6 +8588,14 @@ function EquipeAcessos({ onClose }) {
               <button onClick={()=>copiar(novo.token,"token")} style={small}>{copiado==="token"?"✓ Copiada":"Copiar chave"}</button>
               <button onClick={()=>copiar(eqInstrucoes(origin, novo.name),"instr")} style={small}>{copiado==="instr"?"✓ Copiadas":"Copiar instruções para a IA"}</button>
             </div>
+            {novo.tipo==="mcp" && (<>
+              <div style={{fontSize:12.5,color:"var(--text-2)",lineHeight:1.5}}><b>Link do servidor MCP</b> — no ChatGPT: Plugins → + → servidor MCP personalizado → cole o link, autenticação "Sem autenticação".</div>
+              <code style={{fontSize:11.5,wordBreak:"break-all",background:"var(--bg-input)",padding:8,borderRadius:8}}>{`${origin}/api/mcp?k=${novo.token}`}</code>
+              <button onClick={()=>copiar(`${origin}/api/mcp?k=${novo.token}`,"mcp")} style={{...small,alignSelf:"flex-start"}}>{copiado==="mcp"?"✓ Copiado":"Copiar link MCP"}</button>
+            </>)}
+            <div style={{fontSize:12.5,color:"var(--text-2)",lineHeight:1.5}}><b>Link de leitura</b> — só lê a mesa, em texto. Serve para IAs que apenas abrem links.</div>
+            <code style={{fontSize:11.5,wordBreak:"break-all",background:"var(--bg-input)",padding:8,borderRadius:8}}>{`${origin}/api/ler-equipe?k=${novo.token}`}</code>
+            <button onClick={()=>copiar(`${origin}/api/ler-equipe?k=${novo.token}`,"ler")} style={{...small,alignSelf:"flex-start"}}>{copiado==="ler"?"✓ Copiado":"Copiar link de leitura"}</button>
           </div>
         )}
         {err && <div style={{fontSize:12.5,color:"var(--red,#dc2626)"}}>{err}</div>}
@@ -8590,7 +8607,7 @@ function EquipeAcessos({ onClose }) {
             <div key={t.id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 0",borderBottom:"1px solid var(--border)"}}>
               <div style={{width:26,height:26,borderRadius:"50%",background:a.color,color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800,fontSize:11}}>{a.name.slice(0,1)}</div>
               <div style={{flex:1,minWidth:0,fontSize:13}}>
-                <b>{t.name}</b>
+                <b>{t.name}</b>{String(t.scopes).includes("tasks:")&&<span style={{fontSize:10.5,marginLeft:6,padding:"1px 7px",borderRadius:8,background:"var(--bg-input)",color:"var(--text-2)"}}>completo (MCP)</span>}
                 <div style={{fontSize:11,color:"var(--text-3)"}}>último uso: {t.last_used_at?new Date(t.last_used_at).toLocaleString("pt-BR"):"nunca"} · vence {t.expires_at?new Date(t.expires_at).toLocaleDateString("pt-BR"):"—"}</div>
               </div>
               <button onClick={()=>revogar(t)} style={{...small,background:"var(--red,#dc2626)"}}>Revogar</button>
