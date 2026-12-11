@@ -4,4 +4,4 @@ import { databaseUrl } from "../_db-url.js";
 import { makeEquipeHandler } from "../_equipe-lib.js";
 
 // EQUIPE DE TRABALHO — rota dedicada da ação "docs_listar" (mesma lógica de /api/equipe?action=docs_listar).
-export default makeEquipeHandler({ getSql: () => neon(databaseUrl()) }, "docs_listar");
+export default makeEquipeHandler({ getSql: () => neon(databaseUrl()), legacySecrets: () => ({ ChatGPT: process.env.CHATGPT_API_SECRET, Muse: process.env.MUSE_API_SECRET }) }, "docs_listar");

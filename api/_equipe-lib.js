@@ -298,6 +298,20 @@ export const EQUIPE_ACTIONS = {
   fluxo_atualizar: { method: "POST", kind: "write", fn: fluxoAtualizar },
 };
 
+// O GPT "Gus OS" (ChatGPT) e a Muse já têm uma ação apontando para este domínio, e o ChatGPT não aceita
+// duas ações no mesmo domínio. Por isso a Equipe também aceita a chave que cada um já usa
+// (CHATGPT_API_SECRET / MUSE_API_SECRET): o schema da Equipe entra no MESMO schema da ação existente.
+const LEGACY_SCOPES = ["equipe:read", "equipe:write"];
+function legacyAuth(req, secrets) {
+  const h = req.headers.get("authorization") || "";
+  const presented = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
+  if (!presented || presented.startsWith("tq_")) return null;
+  for (const [name, secret] of Object.entries(secrets || {})) {
+    if (secret && presented.length === secret.length && presented === secret) return { id: "env:" + name.toLowerCase(), name, scopes: LEGACY_SCOPES };
+  }
+  return null;
+}
+
 // fixedAction: usado pelas rotas dedicadas api/equipe/<acao>.js (uma por ação, para o ChatGPT/Muse).
 export function makeEquipeHandler(deps, fixedAction = null) {
   return async function handler(req) {
@@ -315,7 +329,7 @@ export function makeEquipeHandler(deps, fixedAction = null) {
     try {
       sql = deps.getSql();
       await ensureToqiTables(sql);
-      auth = await authenticate(sql, req);
+      auth = legacyAuth(req, deps.legacySecrets ? deps.legacySecrets() : {}) || await authenticate(sql, req);
     } catch (e) {
       if (e instanceof ToqiError) return respond(e.status, { ok: false, error: e.code, ...e.extra });
       return respond(500, { ok: false, error: "internal_error" });

@@ -9,6 +9,7 @@ const db = makeDb();
 _resetTablesFlagForTests();
 const handler = makeEquipeHandler({ getSql: () => db.sql });
 const fixed = makeEquipeHandler({ getSql: () => db.sql }, "chat_postar");
+const legacy = makeEquipeHandler({ getSql: () => db.sql, legacySecrets: () => ({ ChatGPT: "segredo-gpt-123", Muse: undefined }) });
 
 let ip = 1;
 async function call(token, method, action, { query = {}, body, h = handler } = {}) {
@@ -112,6 +113,14 @@ let docId;
   db.kv.set("equipe_nodes_v1", { value: JSON.stringify(nodes), updated_at: new Date().toISOString() });
   db.kv.set("equipe_file_c2_1_0", { value: JSON.stringify("data:text/markdown;base64," + Buffer.from("Olá **mundo**").toString("base64")), updated_at: null });
   assert.equal((await get(gpt, "doc_ler", { id: "c2_1" })).json.conteudo, "Olá **mundo**");
+}
+
+// 8b. chave antiga do Gus OS (ChatGPT) também entra na Equipe, como ChatGPT; segredo vazio nunca vale
+{
+  const r = await call("segredo-gpt-123", "POST", "chat_postar", { body: { texto: "Gus OS na Equipe" }, h: legacy });
+  assert.equal(r.status, 201, JSON.stringify(r.json)); assert.equal(r.json.mensagem.autor, "ChatGPT");
+  assert.equal((await call("segredo-errado", "GET", "resumo", { h: legacy })).status, 401);
+  assert.equal((await call("segredo-gpt-123", "GET", "resumo")).status, 401, "sem legacySecrets não vale");
 }
 
 // 9. auditoria nunca guarda conteúdo
