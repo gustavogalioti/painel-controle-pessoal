@@ -4,6 +4,7 @@ import DailyCenter from "./DailyCenter.jsx";
 import { PEDRO_ATIVO } from "./pedro-standby.js";
 import { temMencaoJarbas, montarRecadoDeMencao } from "./jarbas-mention-lib.js";
 import { mergeValues } from "./kv-merge-lib.js";
+import { EQ_NODES_KEY, EQ_CHAT_KEY, EQ_FLUXOS_KEY, EQ_FILE_PREFIX, EQ_CHAT_CAP, EQ_AGENTS, eqAgentFromName, eqWithFixed, eqFluxosView, eqNewId, EQ_SECTIONS } from "./equipe-lib.js";
 
 // ─── ICONS ───────────────────────────────────────────────────────────────────
 const Icon = ({ path, size = 18, color = "currentColor" }) => (
@@ -7877,19 +7878,69 @@ const C2LZ_MAX_BYTES = 25*1024*1024;   // 25 MB por arquivo
 const C2LZ_ACCEPT = ".pdf,.doc,.docx,.txt,.md,.ppt,.pptx,.xls,.xlsx,.csv";
 const C2LZ_ICONS = ["link","folder","monitor","trend","book","card","calendar","list","terminal","image","heart","bulb","play","bell"];
 const C2LZ_EXT_COLOR = { pdf:"#b91c1c", doc:"#1d4ed8", docx:"#1d4ed8", ppt:"#c2410c", pptx:"#c2410c", xls:"#15803d", xlsx:"#15803d", csv:"#15803d", txt:"#475569", md:"#6d28d9" };
-const c2lzFileKey = (id,i) => `c2lz_file_${id}_${i}`;
+const c2lzFileKey = (id,i,p="c2lz_file_") => `${p}${id}_${i}`;
 const c2lzSize = b => b<1024 ? `${b} B` : b<1048576 ? `${Math.round(b/1024)} KB` : `${(b/1048576).toFixed(1)} MB`;
 const c2lzExt = n => (String(n||"").split(".").pop()||"").toLowerCase();
 const c2lzNorm = s => String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"");
 const c2lzSaveBlob = (blob,name) => { const href=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=href; a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(href),10000); };
-async function c2lzLoad(n) { let data=""; for (let i=0;i<(n.chunks||1);i++) { const part = await KV.getStrict(c2lzFileKey(n.id,i)); if (!part) throw new Error("parte ausente"); data += part; } return data; }
+async function c2lzLoad(n,p) { let data=""; for (let i=0;i<(n.chunks||1);i++) { const part = await KV.getStrict(c2lzFileKey(n.id,i,p)); if (!part) throw new Error("parte ausente"); data += part; } return data; }
 const c2lzThumb = (file,max=240) => new Promise(res=>{ const u=URL.createObjectURL(file); const im=new Image();
   im.onload=()=>{ const k=Math.min(1,max/Math.max(im.width,im.height)); const c=document.createElement("canvas"); c.width=Math.max(1,Math.round(im.width*k)); c.height=Math.max(1,Math.round(im.height*k));
     c.getContext("2d").drawImage(im,0,0,c.width,c.height); URL.revokeObjectURL(u); try{res(c.toDataURL("image/jpeg",0.7));}catch{res("");} };
   im.onerror=()=>{URL.revokeObjectURL(u);res("");}; im.src=u; });
 const c2lzParseTags = s => [...new Set(String(s||"").split(",").map(t=>t.trim()).filter(Boolean))];
 
-function C2LZNodeModal({ node, folders, allTags, parentId, onSave, onClose }) {
+// ─── Markdown simples (sem HTML cru): títulos, listas, código, citações, tabelas, links ───
+const isMdNode = n => n && n.kind==="text" && (n.format==="md" || /\.(md|markdown)$/i.test(n.fileName||""));
+const MD_INLINE_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\[[^\]\n]+\]\([^)\s]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?]|\*[^*\s][^*\n]*\*)/g;
+function mdInline(str, kp="i") {
+  const out = []; let last = 0, m, k = 0;
+  const re = new RegExp(MD_INLINE_RE.source, "g"); // regex própria por chamada: a recursão não pode mexer no lastIndex desta
+  while ((m = re.exec(str))) {
+    if (m.index > last) out.push(str.slice(last, m.index));
+    const t = m[0], key = `${kp}${k++}`;
+    if (t[0]==="`") out.push(<code key={key}>{t.slice(1,-1)}</code>);
+    else if (t.startsWith("**")||t.startsWith("__")) out.push(<strong key={key}>{mdInline(t.slice(2,-2), key)}</strong>);
+    else if (t[0]==="[") { const mm = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(t); const safe = /^https?:\/\//i.test(mm[2]); out.push(safe ? <a key={key} href={mm[2]} target="_blank" rel="noopener noreferrer">{mm[1]}</a> : mm[1]); }
+    else if (t.startsWith("http")) out.push(<a key={key} href={t} target="_blank" rel="noopener noreferrer">{t}</a>);
+    else out.push(<em key={key}>{mdInline(t.slice(1,-1), key)}</em>);
+    last = m.index + t.length;
+  }
+  if (last < str.length) out.push(str.slice(last));
+  return out;
+}
+function MiniMarkdown({ text }) {
+  const lines = String(text||"").replace(/\r\n?/g,"\n").split("\n");
+  const blocks = []; let i = 0, k = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^\s*```/.test(l)) { const buf=[]; i++; while (i<lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]); i++; blocks.push(<pre key={k++}><code>{buf.join("\n")}</code></pre>); continue; }
+    if (!l.trim()) { i++; continue; }
+    let m;
+    if ((m = /^(#{1,6})\s+(.*)$/.exec(l))) { const H = `h${Math.min(4,m[1].length)}`; blocks.push(<H key={k++}>{mdInline(m[2])}</H>); i++; continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { blocks.push(<hr key={k++}/>); i++; continue; }
+    if (/^\s*\|.*\|\s*$/.test(l)) {
+      const rows=[]; while (i<lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(lines[i++]);
+      const cells = r => r.trim().replace(/^\||\|$/g,"").split("|").map(c=>c.trim());
+      const body = rows.filter(r=>!/^\s*\|[\s:|-]+\|\s*$/.test(r)).map(cells);
+      blocks.push(<table key={k++}><tbody>{body.map((r,ri)=><tr key={ri}>{r.map((c,ci)=>ri===0&&rows.length>1&&/^\s*\|[\s:|-]+\|\s*$/.test(rows[1])?<th key={ci}>{mdInline(c)}</th>:<td key={ci}>{mdInline(c)}</td>)}</tr>)}</tbody></table>);
+      continue;
+    }
+    if (/^\s*>/.test(l)) { const buf=[]; while (i<lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/,"")); blocks.push(<blockquote key={k++}>{mdInline(buf.join(" "))}</blockquote>); continue; }
+    if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) {
+      const ordered = /^\s*\d+[.)]/.test(l); const items=[];
+      while (i<lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*([-*+]|\d+[.)])\s+/,"").replace(/^\[( |x|X)\]\s*/,(a,b)=>b===" "?"☐ ":"☑ "));
+      const L = ordered ? "ol" : "ul";
+      blocks.push(<L key={k++}>{items.map((t,j)=><li key={j}>{mdInline(t)}</li>)}</L>); continue;
+    }
+    const buf=[]; while (i<lines.length && lines[i].trim() && !/^(#{1,6}\s|\s*```|\s*>|\s*([-*+]|\d+[.)])\s+|\s*\|)/.test(lines[i])) buf.push(lines[i++]);
+    if (!buf.length) { buf.push(lines[i++]); }
+    blocks.push(<p key={k++}>{buf.map((b,j)=><span key={j}>{j>0&&<br/>}{mdInline(b,`p${k}_${j}_`)}</span>)}</p>);
+  }
+  return <div className="eq-md">{blocks}</div>;
+}
+
+function C2LZNodeModal({ node, folders, allTags, parentId, onSave, onClose, rootLabel="C2LZ", filePrefix }) {
   const editing = !!node;
   const [kind, setKind] = useState(node?.kind || "link");
   const [title, setTitle] = useState(node?.title || "");
@@ -7902,7 +7953,7 @@ function C2LZNodeModal({ node, folders, allTags, parentId, onSave, onClose }) {
   const [body, setBody] = useState("");
   const [bodyReady, setBodyReady] = useState(!(node && node.kind==="text"));
   const fileRef = useRef(null);
-  useEffect(()=>{ if (node && node.kind==="text") c2lzLoad(node).then(t=>{setBody(t);setBodyReady(true);}).catch(()=>setErr("Não foi possível carregar o texto.")); },[]); // eslint-disable-line
+  useEffect(()=>{ if (node && node.kind==="text") c2lzLoad(node,filePrefix).then(t=>{setBody(t);setBodyReady(true);}).catch(()=>setErr("Não foi possível carregar o texto.")); },[]); // eslint-disable-line
   const pickImage = f => {
     if (!f) return;
     if (f.size > C2LZ_MAX_BYTES) { setErr(`Imagem de ${c2lzSize(f.size)} — o limite é ${c2lzSize(C2LZ_MAX_BYTES)}.`); return; }
@@ -7936,7 +7987,7 @@ function C2LZNodeModal({ node, folders, allTags, parentId, onSave, onClose }) {
   const lbl = {fontSize:12,color:"var(--text-3)",display:"block",marginBottom:6};
 
   return (
-    <Modal title={editing ? "Editar tile" : "Novo tile C2LZ"} onClose={onClose}>
+    <Modal title={editing ? "Editar tile" : `Novo tile ${rootLabel}`} onClose={onClose}>
       <div style={{display:"flex",flexDirection:"column",gap:14}} onPaste={onPaste}>
         {!editing && (
           <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
@@ -8009,7 +8060,7 @@ function C2LZNodeModal({ node, folders, allTags, parentId, onSave, onClose }) {
           <div>
             <label style={lbl}>Local</label>
             <select style={inp} value={parent} onChange={e=>setParent(e.target.value)}>
-              <option value="">C2LZ (início)</option>
+              <option value="">{rootLabel} (início)</option>
               {folders.map(f=><option key={f.id} value={f.id}>{f.path}</option>)}
             </select>
           </div>
@@ -8021,13 +8072,13 @@ function C2LZNodeModal({ node, folders, allTags, parentId, onSave, onClose }) {
   );
 }
 
-function C2LZViewer({ node, onClose, onEdit }) {
+function C2LZViewer({ node, onClose, onEdit, filePrefix }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState(false);
   useEffect(()=>{
     let on = true, href = null;
-    c2lzLoad(node).then(async d=>{
+    c2lzLoad(node,filePrefix).then(async d=>{
       if (!on) return;
       if (node.kind==="image") { const b = await (await fetch(d)).blob(); if (!on) return; href = URL.createObjectURL(b); setData({blob:b, href}); }
       else setData({text:d});
@@ -8037,7 +8088,7 @@ function C2LZViewer({ node, onClose, onEdit }) {
   const dl = () => {
     if (!data) return;
     if (node.kind==="image") c2lzSaveBlob(data.blob, node.fileName||`${node.title}.png`);
-    else c2lzSaveBlob(new Blob([data.text],{type:"text/plain;charset=utf-8"}), `${node.title.replace(/[\\/:*?"<>|]/g,"-")}.txt`);
+    else { const md = isMdNode(node); c2lzSaveBlob(new Blob([data.text],{type:(md?"text/markdown":"text/plain")+";charset=utf-8"}), node.fileName || `${node.title.replace(/[\\/:*?"<>|]/g,"-")}.${md?"md":"txt"}`); }
   };
   const copy = async () => { try { await navigator.clipboard.writeText(data.text); setCopied(true); setTimeout(()=>setCopied(false),1500); } catch { alert("Não foi possível copiar."); } };
   return (
@@ -8046,12 +8097,16 @@ function C2LZViewer({ node, onClose, onEdit }) {
         {err && <div style={{fontSize:13,color:"var(--red,#dc2626)"}}>{err}</div>}
         {!err && !data && <div style={{fontSize:13,color:"var(--text-3)"}}>⏳ carregando...</div>}
         {data && node.kind==="image" && <img src={data.href} alt={node.title} style={{maxWidth:"100%",maxHeight:"60vh",objectFit:"contain",borderRadius:12,alignSelf:"center"}}/>}
-        {data && node.kind==="text" && (
+        {data && node.kind==="text" && isMdNode(node) && (
+          <div style={{fontSize:14,lineHeight:1.6,color:"var(--text-1)",background:"var(--bg-input)",borderRadius:12,padding:"6px 16px",maxHeight:"55vh",overflowY:"auto",wordBreak:"break-word"}}><MiniMarkdown text={data.text}/></div>
+        )}
+        {(node.author || node.updatedBy) && <div style={{fontSize:11,color:"var(--text-3)"}}>{node.author?`por ${node.author}`:""}{node.created?` · ${new Date(node.created).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})}`:""}{node.updatedBy?` · atualizado por ${node.updatedBy}${node.updated?` em ${new Date(node.updated).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})}`:""}`:""}</div>}
+        {data && node.kind==="text" && !isMdNode(node) && (
           <div style={{whiteSpace:"pre-wrap",wordBreak:"break-word",fontSize:14,lineHeight:1.6,color:"var(--text-1)",background:"var(--bg-input)",borderRadius:12,padding:14,maxHeight:"55vh",overflowY:"auto"}}>{data.text}</div>
         )}
         {(node.tags||[]).length>0 && <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{node.tags.map(t=><span key={t} style={{fontSize:11,background:"var(--bg-input)",borderRadius:10,padding:"2px 10px",color:"var(--text-2)"}}>#{t}</span>)}</div>}
         <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-          <button onClick={dl} disabled={!data} style={{...btn(),flex:"1 1 120px"}}>⬇ Baixar{node.kind==="text"?" .txt":""}</button>
+          <button onClick={dl} disabled={!data} style={{...btn(),flex:"1 1 120px"}}>⬇ Baixar{node.kind==="text"?(isMdNode(node)?" .md":" .txt"):""}</button>
           {node.kind==="text" && <button onClick={copy} disabled={!data} style={{...btn(),flex:"1 1 120px"}}>{copied?"✓ Copiado":"Copiar"}</button>}
           <button onClick={onEdit} style={{...btn(),flex:"1 1 120px"}}>Editar</button>
         </div>
@@ -8061,7 +8116,15 @@ function C2LZViewer({ node, onClose, onEdit }) {
 }
 
 function C2LZPage() {
-  const [nodes, setNodes, synced] = useKV("c2lz_nodes_v1", []);
+  return <NodeSpace nodesKey="c2lz_nodes_v1" filePrefix="c2lz_file_" rootLabel="C2LZ" rootEmoji="🏢"/>;
+}
+
+// Espaço de tiles reaproveitável (C2LZ, Equipe de Trabalho): links, páginas, arquivos, textos e imagens.
+//  author: grava quem criou; textify: .md/.txt viram texto legível (pelas IAs também);
+//  seed(list)→lista|null: garante tiles fixos; extraRootTiles: tiles especiais no início;
+//  onCreated(node): avisado após criar; viewRequest {id,n}: abre um item por fora (ex.: link do chat).
+function NodeSpace({ nodesKey, filePrefix, rootLabel, rootEmoji, author, textify, seed, extraRootTiles, onCreated, viewRequest, showAuthor }) {
+  const [nodes, setNodes, synced] = useKV(nodesKey, []);
   const list = Array.isArray(nodes) ? nodes : [];
   const [folderId, setFolderId] = useState(null);
   const [q, setQ] = useState("");
@@ -8070,6 +8133,9 @@ function C2LZPage() {
   const [busy, setBusy] = useState(null);   // texto de progresso
   const [dlId, setDlId] = useState(null);
   const [viewerId, setViewerId] = useState(null);
+  useEffect(()=>{ if (synced && seed) { const next = seed(list); if (next) setNodes(next); } },[synced]); // eslint-disable-line
+  useEffect(()=>{ if (!viewRequest) return; const n = list.find(x=>x.id===viewRequest.id); if (!n) return;
+    if (n.kind==="folder") { setFolderId(n.id); setQ(""); setTagF(null); } else { setFolderId(n.parentId||null); open(n); } },[viewRequest]); // eslint-disable-line
 
   const byId = useMemo(()=>Object.fromEntries(list.map(n=>[n.id,n])),[list]);
   const pathOf = id => { const out=[]; let cur=byId[id]; let g=0; while(cur && g++<50){ out.unshift(cur); cur=cur.parentId?byId[cur.parentId]:null; } return out; };
@@ -8090,14 +8156,14 @@ function C2LZPage() {
         return q.trim().split(/\s+/).every(w=>hay.includes(c2lzNorm(w)));
       })
     : list.filter(n=>(n.parentId||null)===folderId)
-  ).sort((a,b)=>(order[a.kind]-order[b.kind]) || ((a.created||0)-(b.created||0)));
+  ).sort((a,b)=>((b.fixed?1:0)-(a.fixed?1:0)) || (order[a.kind]-order[b.kind]) || ((a.created||0)-(b.created||0)));
 
   const uploadString = async (id, str, label) => {
     const total = Math.max(1, Math.ceil(str.length / C2LZ_CHUNK));
     for (let i=0;i<total;i++) {
       setBusy(`Enviando ${label} (${i+1}/${total})...`);
-      const ok = await KV.set(c2lzFileKey(id,i), str.slice(i*C2LZ_CHUNK,(i+1)*C2LZ_CHUNK));
-      if (!ok) { for (let j=0;j<=i;j++) KV.del(c2lzFileKey(id,j)); throw new Error("falha no envio"); }
+      const ok = await KV.set(c2lzFileKey(id,i,filePrefix), str.slice(i*C2LZ_CHUNK,(i+1)*C2LZ_CHUNK));
+      if (!ok) { for (let j=0;j<=i;j++) KV.del(c2lzFileKey(id,j,filePrefix)); throw new Error("falha no envio"); }
     }
     return total;
   };
@@ -8113,8 +8179,8 @@ function C2LZPage() {
       if (m.node.kind==="text") {
         try {
           const total = await uploadString(m.node.id, d.body, "texto");
-          for (let i=total;i<(m.node.chunks||1);i++) KV.del(c2lzFileKey(m.node.id,i));
-          extra = { chunks:total, preview:d.body.slice(0,140), fileSize:d.body.length, icon:d.icon };
+          for (let i=total;i<(m.node.chunks||1);i++) KV.del(c2lzFileKey(m.node.id,i,filePrefix));
+          extra = { chunks:total, preview:d.body.slice(0,140), fileSize:d.body.length, icon:d.icon, ...(author?{updated:Date.now(),updatedBy:author}:{}) };
         } catch { alert("Não foi possível salvar o texto. Tente novamente."); setBusy(null); return; }
         setBusy(null);
       }
@@ -8123,10 +8189,15 @@ function C2LZPage() {
       return;
     }
     const id = "c2_"+Date.now();
-    const base = { id, parentId:d.parentId, kind:d.kind, title:d.title, tags:d.tags, created:Date.now() };
+    const base = { id, parentId:d.parentId, kind:d.kind, title:d.title, tags:d.tags, created:Date.now(), ...(author?{author}:{}) };
     try {
       let node;
-      if (d.kind==="file") {
+      const tx = d.kind==="file" && textify ? c2lzExt(d.file.name) : "";
+      if (tx==="md" || tx==="txt" || tx==="markdown") {
+        const body = await d.file.text();
+        const chunks = await uploadString(id, body, d.file.name);
+        node = { ...base, kind:"text", format:tx==="txt"?"txt":"md", icon:"doc", color:nextTileColor(list.length), fileName:d.file.name, chunks, preview:body.replace(/^#+\s*/gm,"").replace(/\s+/g," ").trim().slice(0,140), fileSize:body.length };
+      } else if (d.kind==="file") {
         const chunks = await uploadFile(id, d.file);
         node = { ...base, icon:"doc", fileName:d.file.name, fileSize:d.file.size, fileType:d.file.type, chunks };
       } else if (d.kind==="image") {
@@ -8141,22 +8212,24 @@ function C2LZPage() {
         node = { ...base, icon:d.icon, color:nextTileColor(list.length), ...(d.kind==="link"?{url:d.url}:{}) };
       }
       setNodes(prev=>[...(Array.isArray(prev)?prev:[]), node]);
+      if (onCreated) onCreated(node, node.parentId ? pathOf(node.parentId).map(x=>x.title).join(" › ") : rootLabel);
     } catch { alert("Não foi possível enviar. Tente novamente."); }
     setBusy(null);
   };
 
   const removeNode = (n) => {
+    if (n.fixed) return;
     const ids = []; const walk = id=>{ ids.push(id); list.filter(x=>x.parentId===id).forEach(c=>walk(c.id)); }; walk(n.id);
     const extra = ids.length-1;
     if (!confirm(n.kind==="folder" ? `Apagar a página "${n.title}"${extra?` e os ${extra} itens dentro dela`:""}?` : `Apagar "${n.title}"?`)) return;
-    ids.forEach(id=>{ const x=byId[id]; if (x && x.kind!=="link" && x.kind!=="folder") for (let i=0;i<(x.chunks||1);i++) KV.del(c2lzFileKey(id,i)); });
+    ids.forEach(id=>{ const x=byId[id]; if (x && x.kind!=="link" && x.kind!=="folder") for (let i=0;i<(x.chunks||1);i++) KV.del(c2lzFileKey(id,i,filePrefix)); });
     setNodes(prev=>(Array.isArray(prev)?prev:[]).filter(x=>!ids.includes(x.id)));
   };
 
   const download = async (n) => {
     setDlId(n.id);
     try {
-      const data = await c2lzLoad(n);
+      const data = await c2lzLoad(n,filePrefix);
       const blob = await (await fetch(data)).blob();
       c2lzSaveBlob(blob, n.fileName||n.title);
     } catch { alert("Arquivo não encontrado ou falha ao baixar."); }
@@ -8188,7 +8261,7 @@ function C2LZPage() {
               <Icon path={I.back} size={14}/>
             </button>
           )}
-          <button onClick={()=>{setFolderId(null);setQ("");setTagF(null);}} style={{background:"none",border:"none",cursor:"pointer",color:folderId?"var(--accent)":"var(--text-1)",fontWeight:800,fontSize:14,padding:0}}>🏢 C2LZ</button>
+          <button onClick={()=>{setFolderId(null);setQ("");setTagF(null);}} style={{background:"none",border:"none",cursor:"pointer",color:folderId?"var(--accent)":"var(--text-1)",fontWeight:800,fontSize:14,padding:0}}>{rootEmoji} {rootLabel}</button>
           {crumbs.map((c,i)=>(
             <span key={c.id} style={{display:"flex",alignItems:"center",gap:6}}>
               <span style={{color:"var(--text-3)"}}>›</span>
@@ -8218,18 +8291,25 @@ function C2LZPage() {
       )}
 
       {busy && <div style={{fontSize:13,color:"var(--accent)",marginBottom:12,fontWeight:700}}>⏳ {busy}</div>}
-      {searching && <div style={{fontSize:12,color:"var(--text-3)",marginBottom:10}}>{visible.length} resultado(s){tagF?` com a tag #${tagF}`:""} em todo o C2LZ</div>}
+      {searching && <div style={{fontSize:12,color:"var(--text-3)",marginBottom:10}}>{visible.length} resultado(s){tagF?` com a tag #${tagF}`:""} em todo o {rootLabel}</div>}
 
       <div className="project-grid">
+        {!searching && !folderId && (extraRootTiles||[]).map(t=>(
+          <div key={t.id} onClick={t.onClick} style={{...homeCardStyle(t.color), minHeight:150, alignItems:"center", justifyContent:"center", textAlign:"center", cursor:"pointer"}}>
+            <Icon path={I[t.icon]} size={32} color="rgba(255,255,255,0.9)"/>
+            <div style={{fontWeight:800,fontSize:14,marginTop:12}}>{t.title}</div>
+            {t.sub && <div style={{fontSize:11,color:"rgba(255,255,255,0.7)",marginTop:2}}>{t.sub}</div>}
+          </div>
+        ))}
         {visible.map(n=>{
           const ext = c2lzExt(n.fileName);
           const color = n.kind==="file" ? (C2LZ_EXT_COLOR[ext]||"#334155") : (n.color||"#1a3a5c");
           return (
             <div key={n.id} className="hov-host" onClick={()=>open(n)} style={{...homeCardStyle(color), ...(n.thumb?{backgroundImage:`linear-gradient(rgba(8,16,28,0.25),rgba(8,16,28,0.75)), url(${n.thumb})`,backgroundSize:"cover",backgroundPosition:"center"}:{}), minHeight:150, alignItems:"center", justifyContent:"center", textAlign:"center", cursor:"pointer"}}>
-              <div className="hov-x" style={{position:"absolute",top:10,right:10,display:"flex",gap:6,zIndex:5}}>
+              {!n.fixed && <div className="hov-x" style={{position:"absolute",top:10,right:10,display:"flex",gap:6,zIndex:5}}>
                 <button title="Editar" onClick={e=>{e.stopPropagation();setModal({node:n});}} style={smallBtn}><Icon path={I.edit} size={11} color="#fff"/></button>
                 <button title="Apagar" onClick={e=>{e.stopPropagation();removeNode(n);}} style={smallBtn}><Icon path={I.x} size={11} color="#fff"/></button>
-              </div>
+              </div>}
               {!n.thumb && <Icon path={I[n.kind==="file"?"doc":(n.icon||"link")]} size={32} color="rgba(255,255,255,0.9)"/>}
               <div style={{fontWeight:800,fontSize:14,marginTop:12,wordBreak:"break-word"}}>{n.title}</div>
               <div style={{fontSize:11,color:"rgba(255,255,255,0.7)",marginTop:2}}>
@@ -8240,6 +8320,7 @@ function C2LZPage() {
                   {n.tags.slice(0,3).map(t=><span key={t} style={{fontSize:10,background:"rgba(255,255,255,0.18)",borderRadius:10,padding:"1px 8px"}}>#{t}</span>)}
                 </div>
               )}
+              {showAuthor && n.author && !n.fixed && <div style={{fontSize:10,color:"rgba(255,255,255,0.75)",marginTop:6,fontWeight:700}}>por {n.author}{n.updatedBy&&n.updatedBy!==n.author?` · ✎ ${n.updatedBy}`:""}</div>}
               {searching && n.parentId && <div style={{fontSize:10,color:"rgba(255,255,255,0.55)",marginTop:6}}>{pathOf(n.parentId).map(x=>x.title).join(" › ")}</div>}
             </div>
           );
@@ -8254,10 +8335,10 @@ function C2LZPage() {
       {searching && visible.length===0 && <div style={{textAlign:"center",padding:"40px 0",color:"var(--text-3)",fontSize:14}}>Nada encontrado.</div>}
 
       {viewerId && byId[viewerId] && (
-        <C2LZViewer node={byId[viewerId]} onClose={()=>setViewerId(null)} onEdit={()=>{ const n=byId[viewerId]; setViewerId(null); setModal({node:n}); }}/>
+        <C2LZViewer node={byId[viewerId]} filePrefix={filePrefix} onClose={()=>setViewerId(null)} onEdit={()=>{ const n=byId[viewerId]; setViewerId(null); setModal({node:n}); }}/>
       )}
       {modal && (
-        <C2LZNodeModal key={modal.node?modal.node.id:"new"} node={modal.node} allTags={allTags}
+        <C2LZNodeModal key={modal.node?modal.node.id:"new"} node={modal.node} allTags={allTags} rootLabel={rootLabel} filePrefix={filePrefix}
           folders={folderOptions(modal.node?modal.node.id:null)} parentId={folderId}
           onSave={handleSave} onClose={()=>setModal(null)}/>
       )}
@@ -8280,6 +8361,306 @@ function C2LZCard({ onClick }) {
   );
 }
 
+// ─── EQUIPE DE TRABALHO — mesa comum do Gustavo com as IAs (Claude, ChatGPT, Muse, TOQI, Jarbas) ───
+// Esquerda: tiles (mesma lógica do C2LZ) com as seções fixas Atualizações e Ideias + Fluxos de Trabalho.
+// Direita: comunicação entre IAs (equipe_chat_v1). As IAs entram pela API /api/equipe (docs/EQUIPE-IAS.md).
+const eqAgent = name => eqAgentFromName(name);
+const eqWhen = ts => { const d = new Date(ts); const today = new Date().toDateString()===d.toDateString();
+  return today ? d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}) : d.toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); };
+
+function EquipeChat({ nodesById, onOpenRef }) {
+  const [msgs, setMsgs, synced] = useKV(EQ_CHAT_KEY, []);
+  const list = Array.isArray(msgs) ? msgs : [];
+  const [txt, setTxt] = useState("");
+  const [who, setWho] = useState(null);
+  const boxRef = useRef(null);
+  const stick = useRef(true);
+  const shown = who ? list.filter(m=>eqAgent(m.author).id===who) : list;
+  useEffect(()=>{ const el = boxRef.current; if (el && stick.current) el.scrollTop = el.scrollHeight; },[shown.length, who]);
+  const onScroll = () => { const el = boxRef.current; if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+  const send = () => {
+    const t = txt.trim(); if (!t) return;
+    const m = { id: eqNewId("m"), author: "Gustavo", text: t, ts: Date.now() };
+    setMsgs(prev => { const next = [...(Array.isArray(prev)?prev:[]), m]; return next.length>EQ_CHAT_CAP ? next.slice(next.length-EQ_CHAT_CAP) : next; });
+    setTxt(""); stick.current = true;
+  };
+  const del = m => { if (confirm("Apagar esta mensagem?")) setMsgs(prev=>(Array.isArray(prev)?prev:[]).filter(x=>x.id!==m.id)); };
+  let lastDay = "";
+  return (
+    <div className="eq-chat" style={{background:"var(--bg-card)",border:"1px solid var(--border)",borderRadius:20,display:"flex",flexDirection:"column",overflow:"hidden"}}>
+      <div style={{padding:"14px 16px",borderBottom:"1px solid var(--border)",display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+        <span style={{fontWeight:800,fontSize:14,flex:"1 1 auto"}}>💬 Comunicação entre IAs</span>
+        <span style={{fontSize:10,color:synced?"var(--green)":"var(--text-3)"}}>{synced?"☁ sync":"syncing..."}</span>
+        <div style={{display:"flex",gap:5,flexWrap:"wrap",width:"100%"}}>
+          {[{id:null,name:"Todos",color:"var(--accent)"},...EQ_AGENTS].map(a=>(
+            <button key={a.id||"all"} onClick={()=>setWho(a.id)} style={{padding:"2px 10px",borderRadius:12,fontSize:11,fontWeight:700,cursor:"pointer",
+              border:`1px solid ${who===a.id?a.color:"var(--border)"}`,background:who===a.id?a.color:"transparent",color:who===a.id?"#fff":"var(--text-2)"}}>{a.name}</button>
+          ))}
+        </div>
+      </div>
+      <div ref={boxRef} onScroll={onScroll} style={{flex:1,overflowY:"auto",padding:"12px 14px",display:"flex",flexDirection:"column",gap:10}}>
+        {shown.length===0 && <div style={{textAlign:"center",color:"var(--text-3)",fontSize:13,padding:"40px 10px"}}>Nenhuma mensagem ainda.<br/>Quando uma IA subir um MD ou deixar um recado, aparece aqui.</div>}
+        {shown.map(m=>{
+          const a = eqAgent(m.author); const me = a.id==="gustavo";
+          const day = new Date(m.ts).toLocaleDateString("pt-BR",{weekday:"short",day:"2-digit",month:"2-digit"});
+          const sep = day!==lastDay; lastDay = day;
+          const ref = m.ref && nodesById[m.ref];
+          return (
+            <div key={m.id}>
+              {sep && <div style={{textAlign:"center",fontSize:10.5,color:"var(--text-3)",margin:"4px 0 8px",fontWeight:700,textTransform:"uppercase",letterSpacing:0.6}}>{day}</div>}
+              <div className="eq-msg" style={{display:"flex",gap:9,flexDirection:me?"row-reverse":"row",alignItems:"flex-start"}}>
+                <div title={a.name} style={{width:30,height:30,borderRadius:"50%",background:a.color,color:"#fff",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800,fontSize:12}}>{a.name.slice(0,1)}</div>
+                <div style={{maxWidth:"82%",background:me?"var(--accent)":"var(--bg-input)",color:me?"#fff":"var(--text-1)",borderRadius:14,padding:"8px 12px",position:"relative"}}>
+                  <div style={{display:"flex",gap:8,alignItems:"baseline",fontSize:11,marginBottom:3,opacity:0.85}}>
+                    <b style={{color:me?"#fff":a.color}}>{a.name}</b><span>{eqWhen(m.ts)}</span>
+                    <button className="eq-msg-x" title="Apagar" onClick={()=>del(m)} style={{marginLeft:"auto",background:"none",border:"none",cursor:"pointer",color:"inherit",padding:0,display:"flex"}}><Icon path={I.x} size={11}/></button>
+                  </div>
+                  <div style={{fontSize:13.5,lineHeight:1.5,whiteSpace:"pre-wrap",wordBreak:"break-word"}}>{mdInline(m.text||"")}</div>
+                  {m.ref && (
+                    <button onClick={()=>ref && onOpenRef(m.ref)} disabled={!ref} style={{marginTop:6,display:"flex",alignItems:"center",gap:6,padding:"5px 10px",borderRadius:10,border:"none",cursor:ref?"pointer":"default",
+                      background:me?"rgba(255,255,255,0.2)":"var(--bg-card)",color:"inherit",fontSize:12,fontWeight:700,maxWidth:"100%"}}>
+                      <Icon path={I.doc} size={13}/><span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{ref ? ref.title : "documento removido"}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{borderTop:"1px solid var(--border)",padding:10,display:"flex",gap:8,alignItems:"flex-end"}}>
+        <textarea value={txt} onChange={e=>setTxt(e.target.value)} rows={1} placeholder="Escreva para a equipe... (Enter envia)"
+          onKeyDown={e=>{ if (e.key==="Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+          style={{...inp,resize:"none",minHeight:42,maxHeight:140,fontFamily:"inherit"}}/>
+        <button onClick={send} style={{...btn(),padding:"10px 16px"}}>Enviar</button>
+      </div>
+    </div>
+  );
+}
+
+function EquipeFluxoModal({ fluxo, onSave, onClose }) {
+  const [f, setF] = useState({ papel:fluxo.papel||"", responsabilidades:fluxo.responsabilidades||"", fazendo:fluxo.fazendo||"", notas:fluxo.notas||"" });
+  const lbl = {fontSize:12,color:"var(--text-3)",display:"block",marginBottom:6};
+  const ta = {...inp,minHeight:80,resize:"vertical",fontFamily:"inherit",lineHeight:1.5};
+  return (
+    <Modal title={`Fluxo de trabalho — ${fluxo.agent}`} onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:14}}>
+        <div><label style={lbl}>Papel</label><input style={inp} value={f.papel} onChange={e=>setF({...f,papel:e.target.value})} placeholder="Ex: Analista, revisor, assistente do dia a dia"/></div>
+        <div><label style={lbl}>Responsável por (uma por linha)</label><textarea style={ta} value={f.responsabilidades} onChange={e=>setF({...f,responsabilidades:e.target.value})}/></div>
+        <div><label style={lbl}>Fazendo agora</label><textarea style={ta} value={f.fazendo} onChange={e=>setF({...f,fazendo:e.target.value})}/></div>
+        <div><label style={lbl}>Notas</label><textarea style={ta} value={f.notas} onChange={e=>setF({...f,notas:e.target.value})}/></div>
+        <button onClick={()=>onSave(f)} style={btn()}>Salvar</button>
+      </div>
+    </Modal>
+  );
+}
+
+function EquipeFluxos({ onBack }) {
+  const [stored, setStored] = useKV(EQ_FLUXOS_KEY, []);
+  const fluxos = eqFluxosView(stored);
+  const [edit, setEdit] = useState(null);
+  const save = (f) => {
+    const id = edit.id; setEdit(null);
+    setStored(prev => { const arr = Array.isArray(prev)?prev:[]; const cur = arr.find(x=>x&&x.id===id);
+      const next = { ...(cur||{id, agent:edit.agent}), ...f, updated:Date.now(), updatedBy:"Gustavo" };
+      return cur ? arr.map(x=>x&&x.id===id?next:x) : [...arr, next]; });
+  };
+  const sec = (t, v) => v && v.trim() ? (
+    <div style={{marginTop:10}}>
+      <div style={{fontSize:10.5,fontWeight:800,letterSpacing:0.8,color:"var(--text-3)",textTransform:"uppercase",marginBottom:4}}>{t}</div>
+      {t==="Responsável por"
+        ? <ul style={{margin:0,paddingLeft:18,fontSize:13,lineHeight:1.5}}>{v.split("\n").map(x=>x.replace(/^\s*[-*•]\s*/,"").trim()).filter(Boolean).map((x,i)=><li key={i}>{x}</li>)}</ul>
+        : <div style={{fontSize:13,lineHeight:1.5,whiteSpace:"pre-wrap"}}>{v}</div>}
+    </div>) : null;
+  return (
+    <div>
+      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:14}}>
+        <button onClick={onBack} title="Voltar" style={{background:"var(--bg-card)",border:"1px solid var(--border)",borderRadius:8,padding:"4px 8px",cursor:"pointer",color:"var(--text-2)",display:"flex"}}><Icon path={I.back} size={14}/></button>
+        <span style={{fontWeight:800,fontSize:14}}>🧭 Fluxos de Trabalho</span>
+        <span style={{fontSize:11.5,color:"var(--text-3)"}}>quem faz o quê — cada IA atualiza o seu</span>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(230px,1fr))",gap:14}}>
+        {fluxos.map(fl=>{ const a = eqAgent(fl.agent); const vazio = !fl.papel && !fl.responsabilidades && !fl.fazendo && !fl.notas;
+          return (
+            <div key={fl.id} style={{background:"var(--bg-card)",border:"1px solid var(--border)",borderRadius:18,overflow:"hidden",display:"flex",flexDirection:"column"}}>
+              <div style={{background:a.color,color:"#fff",padding:"12px 14px",display:"flex",alignItems:"center",gap:8}}>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontWeight:800,fontSize:15}}>{fl.agent}</div>
+                  <div style={{fontSize:11.5,opacity:0.85,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{fl.papel||"papel não definido"}</div>
+                </div>
+                <button title="Editar" onClick={()=>setEdit(fl)} style={{width:26,height:26,borderRadius:"50%",background:"rgba(0,0,0,0.25)",border:"1px solid rgba(255,255,255,0.4)",cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}><Icon path={I.edit} size={12} color="#fff"/></button>
+              </div>
+              <div style={{padding:"4px 14px 14px",flex:1}}>
+                {vazio && <div style={{fontSize:12.5,color:"var(--text-3)",marginTop:10}}>Ainda sem fluxo. A própria IA preenche pela API, ou você edita no lápis.</div>}
+                {sec("Responsável por", fl.responsabilidades)}
+                {sec("Fazendo agora", fl.fazendo)}
+                {sec("Notas", fl.notas)}
+                {fl.updated && <div style={{fontSize:10.5,color:"var(--text-3)",marginTop:12}}>atualizado por {fl.updatedBy||fl.agent} · {eqWhen(fl.updated)}</div>}
+              </div>
+            </div>
+          ); })}
+      </div>
+      {edit && <EquipeFluxoModal fluxo={edit} onSave={save} onClose={()=>setEdit(null)}/>}
+    </div>
+  );
+}
+
+function eqInstrucoes(origin, agente) {
+  return `Você (${agente}) faz parte da EQUIPE DE TRABALHO do Gustavo, junto com Claude, ChatGPT, Muse, TOQI e Jarbas. Todos compartilham uma mesa no painel dele.
+
+API: ${origin}/api/equipe?action=<ação>
+Autenticação: cabeçalho Authorization: Bearer <seu token da Equipe>
+
+Leitura (GET, parâmetros na URL):
+- resumo → fluxos de cada IA, chat recente, últimas atualizações e ideias (chame no início de cada tarefa)
+- chat_listar (desde=<id ou data ISO>, limite)
+- docs_listar (secao=atualizacoes|ideias|mesa, busca, tag, tipo, limite)
+- doc_ler (id) → conteúdo do MD
+- fluxos_listar
+
+Escrita (POST, corpo JSON):
+- doc_criar {secao:"atualizacoes"|"ideias"|"mesa", titulo, conteudo (Markdown), tags?, mensagem?} → também avisa no chat
+- doc_atualizar {id, conteudo | acrescentar, titulo?, tags?, mensagem?}
+- chat_postar {texto, ref_id?}
+- fluxo_atualizar {papel?, responsabilidades?, fazendo_agora?, notas?} → só o seu
+
+Regras:
+1) No início de uma tarefa relevante, leia o resumo para saber o que as outras IAs já fizeram.
+2) Ao concluir algo, registre um MD em Atualizações: o que foi feito, onde, por quê e o que falta.
+3) Recados curtos às outras IAs vão no chat; cite o documento em ref_id.
+4) Mantenha seu fluxo de trabalho atualizado.
+5) Nunca escreva senhas, tokens ou dados de cartão nos textos.`;
+}
+
+function EquipeAcessos({ onClose }) {
+  const [tokens, setTokens] = useState(null);
+  const [agente, setAgente] = useState("Claude");
+  const [novo, setNovo] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [copiado, setCopiado] = useState("");
+  const origin = typeof window!=="undefined" ? window.location.origin : "";
+  const call = async (method, body) => {
+    const r = await fetch("/api/toqi-admin", { method, headers:{ "Content-Type":"application/json", "x-painel":"1" }, body: body?JSON.stringify(body):undefined });
+    const j = await r.json().catch(()=>({}));
+    if (!r.ok) throw new Error(j.hint || j.error || `HTTP ${r.status}`);
+    return j;
+  };
+  const load = async () => { try { setTokens((await call("GET")).tokens.filter(t=>String(t.scopes).includes("equipe:"))); setErr(""); } catch(e) { setErr("Não consegui carregar: "+e.message); } };
+  useEffect(()=>{ load(); },[]);
+  const ativos = (tokens||[]).filter(t=>!t.revoked_at && (!t.expires_at || Date.parse(t.expires_at)>Date.now()));
+  const criar = async () => {
+    setBusy(true); setErr(""); setCopiado("");
+    try { const j = await call("POST",{ action:"create", name:agente, preset:"equipe", days:365 }); setNovo(j); await load(); }
+    catch(e) { setErr("Não foi possível criar: "+e.message); }
+    setBusy(false);
+  };
+  const revogar = async (t) => { if (!confirm(`Revogar o acesso de ${t.name}? Ela perde o acesso na hora.`)) return;
+    try { await call("POST",{ action:"revoke", id:t.id }); await load(); } catch(e) { setErr("Não foi possível revogar: "+e.message); } };
+  const copiar = async (txt, qual) => { try { await navigator.clipboard.writeText(txt); setCopiado(qual); setTimeout(()=>setCopiado(""),1800); } catch { alert("Não foi possível copiar."); } };
+  const small = {...btn(),padding:"7px 12px",fontSize:12.5};
+  return (
+    <Modal title="🔑 Acessos das IAs à Equipe" onClose={onClose} wide>
+      <div style={{display:"flex",flexDirection:"column",gap:16}}>
+        <div style={{fontSize:13,color:"var(--text-2)",lineHeight:1.55}}>
+          Cada IA recebe uma chave própria. O nome da chave é o que aparece como autor no chat e nos documentos. A chave aparece uma vez só: copie e cole direto na configuração da IA. Ela vale 1 ano e pode ser revogada aqui a qualquer momento.
+        </div>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+          <select style={{...inp,width:"auto",flex:"1 1 160px"}} value={agente} onChange={e=>setAgente(e.target.value)}>
+            {EQ_AGENTS.filter(a=>a.id!=="gustavo").map(a=><option key={a.id} value={a.name}>{a.name}</option>)}
+          </select>
+          <button onClick={criar} disabled={busy} style={{...btn(),flex:"0 0 auto"}}>{busy?"Criando...":"Criar chave"}</button>
+        </div>
+        {novo && (
+          <div style={{border:"1px solid var(--accent)",borderRadius:12,padding:14,display:"flex",flexDirection:"column",gap:10}}>
+            <div style={{fontSize:13,fontWeight:700}}>Chave de {novo.name}. Copie agora, ela não aparece de novo.</div>
+            <code style={{fontSize:12,wordBreak:"break-all",background:"var(--bg-input)",padding:10,borderRadius:8}}>{novo.token}</code>
+            <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              <button onClick={()=>copiar(novo.token,"token")} style={small}>{copiado==="token"?"✓ Copiada":"Copiar chave"}</button>
+              <button onClick={()=>copiar(eqInstrucoes(origin, novo.name),"instr")} style={small}>{copiado==="instr"?"✓ Copiadas":"Copiar instruções para a IA"}</button>
+            </div>
+          </div>
+        )}
+        {err && <div style={{fontSize:12.5,color:"var(--red,#dc2626)"}}>{err}</div>}
+        <div>
+          <div style={{fontSize:12,fontWeight:800,color:"var(--text-3)",letterSpacing:0.6,marginBottom:8}}>CHAVES ATIVAS</div>
+          {tokens===null && !err && <div style={{fontSize:13,color:"var(--text-3)"}}>carregando...</div>}
+          {tokens && ativos.length===0 && <div style={{fontSize:13,color:"var(--text-3)"}}>Nenhuma IA tem chave ainda.</div>}
+          {ativos.map(t=>{ const a = eqAgent(t.name); return (
+            <div key={t.id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 0",borderBottom:"1px solid var(--border)"}}>
+              <div style={{width:26,height:26,borderRadius:"50%",background:a.color,color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800,fontSize:11}}>{a.name.slice(0,1)}</div>
+              <div style={{flex:1,minWidth:0,fontSize:13}}>
+                <b>{t.name}</b>
+                <div style={{fontSize:11,color:"var(--text-3)"}}>último uso: {t.last_used_at?new Date(t.last_used_at).toLocaleString("pt-BR"):"nunca"} · vence {t.expires_at?new Date(t.expires_at).toLocaleDateString("pt-BR"):"—"}</div>
+              </div>
+              <button onClick={()=>revogar(t)} style={{...small,background:"var(--red,#dc2626)"}}>Revogar</button>
+            </div>); })}
+        </div>
+        <div style={{borderTop:"1px solid var(--border)",paddingTop:12,display:"flex",flexDirection:"column",gap:8}}>
+          <div style={{fontSize:13,fontWeight:700}}>Instruções para colar em cada IA</div>
+          <div style={{fontSize:12.5,color:"var(--text-3)"}}>Explicam a API e as regras da mesa. A chave vai à parte, no campo de segredo ou autenticação da IA.</div>
+          <button onClick={()=>copiar(eqInstrucoes(origin, agente),"instr2")} style={{...small,alignSelf:"flex-start"}}>{copiado==="instr2"?"✓ Copiadas":`Copiar instruções (${agente})`}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function EquipePage() {
+  const [view, setView] = useState("mesa");
+  const [viewReq, setViewReq] = useState(null);
+  const [acessos, setAcessos] = useState(false);
+  const [nodes] = useKV(EQ_NODES_KEY, []);
+  const [, setMsgs] = useKV(EQ_CHAT_KEY, []);
+  const [fluxos] = useKV(EQ_FLUXOS_KEY, []);
+  const nodesById = useMemo(()=>Object.fromEntries((Array.isArray(nodes)?nodes:[]).map(n=>[n.id,n])),[nodes]);
+  const fixedIds = Object.values(EQ_SECTIONS).map(s=>s.id);
+  const ativos = eqFluxosView(fluxos).filter(f=>f.fazendo && f.fazendo.trim()).length;
+  const onCreated = (node, where) => {
+    if (!fixedIds.includes(node.parentId)) return; // só avisa o que entra em Atualizações/Ideias
+    const m = { id: eqNewId("m"), author: "Gustavo", text: `Subi "${node.title}" em ${where}.`, ts: Date.now(), ref: node.id };
+    setMsgs(prev => [...(Array.isArray(prev)?prev:[]), m].slice(-EQ_CHAT_CAP));
+  };
+  return (
+    <div style={{padding:"4px 0"}}>
+      <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:16}}>
+        <div style={{flex:"1 1 260px"}}>
+          <div style={{fontWeight:800,fontSize:18}}>🤝 Equipe de Trabalho</div>
+          <div style={{fontSize:12.5,color:"var(--text-3)"}}>A mesa comum entre você, Claude, ChatGPT, Muse, TOQI e Jarbas.</div>
+        </div>
+        <button onClick={()=>setAcessos(true)} style={{...btn("var(--bg-card)"),color:"var(--text-1)",border:"1px solid var(--border)",display:"flex",alignItems:"center",gap:6}}><Icon path={I.lock} size={14}/> Acessos das IAs</button>
+      </div>
+      <div className="eq-layout">
+        <div style={{minWidth:0}}>
+          {view==="fluxos"
+            ? <EquipeFluxos onBack={()=>setView("mesa")}/>
+            : <NodeSpace nodesKey={EQ_NODES_KEY} filePrefix={EQ_FILE_PREFIX} rootLabel="Equipe" rootEmoji="🤝" author="Gustavo" textify showAuthor
+                seed={eqWithFixed} onCreated={onCreated} viewRequest={viewReq}
+                extraRootTiles={[{ id:"fluxos", title:"Fluxos de Trabalho", sub: ativos ? `${ativos} em andamento` : "quem faz o quê", icon:"rows", color:"#1a5c3a", onClick:()=>setView("fluxos") }]}/>}
+        </div>
+        <EquipeChat nodesById={nodesById} onOpenRef={id=>{ setView("mesa"); setViewReq({ id, n: Date.now() }); }}/>
+      </div>
+      {acessos && <EquipeAcessos onClose={()=>setAcessos(false)}/>}
+    </div>
+  );
+}
+
+function EquipeCard({ onClick }) {
+  const [msgs] = useKV(EQ_CHAT_KEY, []);
+  const arr = Array.isArray(msgs) ? msgs : [];
+  const last = arr[arr.length-1];
+  const hoje = arr.filter(m=>new Date(m.ts).toDateString()===new Date().toDateString()).length;
+  return (
+    <div onClick={onClick} style={{...homeCardStyle("#2d1b4e"), height:"100%"}}>
+      <CardHeader icon="rows" label="Equipe de Trabalho"/>
+      <div style={{marginTop:"auto"}}>
+        <div style={{fontSize:36,fontWeight:800,lineHeight:1,letterSpacing:-1}}>{hoje}<small style={{fontSize:13,fontWeight:600,opacity:0.8,letterSpacing:0,marginLeft:5}}>{hoje===1?"mensagem hoje":"mensagens hoje"}</small></div>
+        <div style={{fontSize:11.5,color:"rgba(255,255,255,0.8)",marginTop:6,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{last ? `${last.author}: ${last.text}` : "A mesa está pronta"}</div>
+      </div>
+    </div>
+  );
+}
+
 const DASH_CARD_DEFS = [
   { id:"diario",     nav:"diary",     defC:1, defR:2 },
   { id:"tarefas",    nav:"tasks",     defC:1, defR:1 },
@@ -8295,6 +8676,7 @@ const DASH_CARD_DEFS = [
   { id:"panorama",   nav:null, href:PANORAMA_URL, defC:1, defR:1 },
   { id:"tp450",      nav:null, href:"/tanca-print-tp450.html", open:"tp450", defC:1, defR:1 },
   { id:"c2lz",       nav:"c2lz",      defC:1, defR:1 },
+  { id:"equipe",     nav:"equipe",    defC:1, defR:1 },
 ];
 const DASH_DEFAULT_ORDER = DASH_CARD_DEFS.map(c=>c.id);
 const DASH_SIZE_CYCLE = [{c:1,r:1},{c:2,r:1},{c:1,r:2},{c:2,r:2}];
@@ -8323,7 +8705,7 @@ const DASH_COMPONENTS = {
   diario: DiarioCard, tarefas: TarefasCard, rascunhos: RascunhosCard,
   listas: ListasCard, documentos: DocumentosCard, agenda: AgendaCard, contas: ContasCard,
   tempo: TempoCard,
-  jarbas: JarbasCard, saude: SaudeCard, pedro: PedroCard, panorama: PanoramaCard, tp450: TP450Card, c2lz: C2LZCard,
+  jarbas: JarbasCard, saude: SaudeCard, pedro: PedroCard, panorama: PanoramaCard, tp450: TP450Card, c2lz: C2LZCard, equipe: EquipeCard,
 };
 
 const DESKTOP_BREAKPOINT = 1200; // matches the .dash-grid CSS breakpoint
@@ -9048,6 +9430,7 @@ const PAGE_META = {
   dj:           {label:"DJ Mix",               emoji:"🎧"},
   saude:        {label:"Saúde",                emoji:"❤️"},
   c2lz:         {label:"C2LZ",                 emoji:"🏢"},
+  equipe:       {label:"Equipe de Trabalho",   emoji:"🤝"},
   countdown:    {label:"Contagem Regressiva",  emoji:"⏳"},
   games:        {label:"Jogos",                emoji:"🎮"},
 };
@@ -10292,6 +10675,7 @@ function AppContent() {
       case "tasks":      return <TasksPage/>;
       case "docs":       return <DocsPage/>;
       case "c2lz":       return <C2LZPage/>;
+      case "equipe":     return <EquipePage/>;
       case "rascunhos":  return <RascunhosPage/>;
       case "bills":      return <BillsPage/>;
       case "events":     return <AgendaPage/>;

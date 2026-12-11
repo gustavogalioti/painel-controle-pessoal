@@ -53,8 +53,8 @@ assert.equal(dead.status, 401, "revogado: 401 imediato");
 assert.equal((await adm("POST", { action: "revoke", id: "naoexiste" })).status, 404);
 
 // limite de tokens ativos
-for (let i = 0; i < 10; i++) { const r = await adm("POST", { action: "create", name: "t" + i }); if (r.status === 409) break; }
-assert.equal((await adm("POST", { action: "create" })).status, 409, "no máximo 10 tokens ativos");
+for (let i = 0; i < 20; i++) { const r = await adm("POST", { action: "create", name: "t" + i }); if (r.status === 409) break; }
+assert.equal((await adm("POST", { action: "create" })).status, 409, "no máximo 20 tokens ativos");
 
 // auditoria sem segredo
 const dump = JSON.stringify(db.audit);

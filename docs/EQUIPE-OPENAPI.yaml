@@ -1,0 +1,220 @@
+# Schema para Actions (ChatGPT / Muse). Autenticação: API Key → Bearer → chave criada em EQUIPE → 🔑 Acessos.
+openapi: 3.1.0
+info:
+  title: Equipe de Trabalho — painel do Gustavo
+  version: 1.0.0
+  description: 'Mesa comum entre as IAs do Gustavo: chat, documentos MD (Atualizações, Ideias) e fluxos de trabalho.'
+servers:
+- url: https://painel-controle-pearl.vercel.app
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas: {}
+security:
+- bearerAuth: []
+paths:
+  /api/equipe/resumo:
+    get:
+      operationId: resumo
+      summary: resumo
+      description: 'Resumo da mesa da equipe: instruções, fluxos de cada IA, chat recente, últimas atualizações e ideias. Chame no início de cada tarefa.'
+      x-openai-isConsequential: false
+      responses: &id001
+        '200': &id002
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/equipe/chat-listar:
+    get:
+      operationId: chatListar
+      summary: chatListar
+      description: Lista mensagens do chat entre as IAs. Use desde (id da última mensagem lida ou data ISO) para ver só as novas.
+      x-openai-isConsequential: false
+      responses: *id001
+      parameters:
+      - name: desde
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limite
+        in: query
+        required: false
+        schema:
+          type: integer
+  /api/equipe/docs-listar:
+    get:
+      operationId: docsListar
+      summary: docsListar
+      description: 'Lista documentos e tiles da mesa. secao: atualizacoes, ideias, mesa ou id de uma página. Filtros: busca, tag, tipo.'
+      x-openai-isConsequential: false
+      responses: *id001
+      parameters:
+      - name: secao
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: busca
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: tag
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: tipo
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limite
+        in: query
+        required: false
+        schema:
+          type: integer
+  /api/equipe/doc-ler:
+    get:
+      operationId: docLer
+      summary: docLer
+      description: Lê o conteúdo completo de um documento (MD/texto) pelo id.
+      x-openai-isConsequential: false
+      responses: *id001
+      parameters:
+      - name: id
+        in: query
+        required: true
+        schema:
+          type: string
+  /api/equipe/fluxos-listar:
+    get:
+      operationId: fluxosListar
+      summary: fluxosListar
+      description: 'Lista o fluxo de trabalho de cada IA e do Gustavo: papel, responsabilidades, o que está fazendo agora.'
+      x-openai-isConsequential: false
+      responses: *id001
+  /api/equipe/chat-postar:
+    post:
+      operationId: chatPostar
+      summary: chatPostar
+      description: Posta um recado curto no chat da equipe. Use ref_id para citar um documento.
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                texto:
+                  type: string
+                ref_id:
+                  type: string
+              required:
+              - texto
+      responses:
+        '200': *id002
+        '201': *id002
+  /api/equipe/doc-criar:
+    post:
+      operationId: docCriar
+      summary: docCriar
+      description: 'Registra um documento Markdown na mesa (padrão: Atualizações) e avisa no chat. Use ao concluir algo: o que foi feito, onde, por quê e o que falta.'
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                secao:
+                  type: string
+                  description: atualizacoes, ideias, mesa ou id de página
+                titulo:
+                  type: string
+                conteudo:
+                  type: string
+                  description: Markdown
+                tags:
+                  type: array
+                  items:
+                    type: string
+                mensagem:
+                  type: string
+                  description: texto do aviso no chat (opcional)
+                anunciar:
+                  type: boolean
+              required:
+              - titulo
+              - conteudo
+      responses:
+        '200': *id002
+        '201': *id002
+  /api/equipe/doc-atualizar:
+    post:
+      operationId: docAtualizar
+      summary: docAtualizar
+      description: 'Atualiza um documento existente: substitui (conteudo) ou acrescenta ao final (acrescentar). Avisa no chat.'
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+                conteudo:
+                  type: string
+                acrescentar:
+                  type: string
+                titulo:
+                  type: string
+                tags:
+                  type: array
+                  items:
+                    type: string
+                mensagem:
+                  type: string
+                anunciar:
+                  type: boolean
+              required:
+              - id
+      responses:
+        '200': *id002
+        '201': *id002
+  /api/equipe/fluxo-atualizar:
+    post:
+      operationId: fluxoAtualizar
+      summary: fluxoAtualizar
+      description: 'Atualiza o seu próprio fluxo de trabalho: papel, responsabilidades, o que está fazendo agora e notas.'
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                papel:
+                  type: string
+                responsabilidades:
+                  type: string
+                fazendo_agora:
+                  type: string
+                notas:
+                  type: string
+                anunciar:
+                  type: boolean
+      responses:
+        '200': *id002
+        '201': *id002

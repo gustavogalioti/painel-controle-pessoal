@@ -18,8 +18,9 @@ const PRESETS = {
   read: ["diary:read", "tasks:read", "agenda:read"],
   write: ["diary:append", "tasks:write", "agenda:write"],
   full: SCOPES,
+  equipe: ["equipe:read", "equipe:write"], // EQUIPE DE TRABALHO: um token por IA (o nome do token é o autor)
 };
-const MAX_ACTIVE = 10;
+const MAX_ACTIVE = 20;
 
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: HEADERS });
 
@@ -45,7 +46,7 @@ export function makeAdminHandler(deps) {
       if (body?.action === "create") {
         const preset = body.preset || "full";
         if (!PRESETS[preset]) return json(400, { ok: false, error: "invalid_preset" });
-        const days = body.days === undefined ? 90 : Number(body.days);
+        const days = body.days === undefined ? (preset === "equipe" ? 365 : 90) : Number(body.days);
         if (!Number.isInteger(days) || days < 1 || days > 365) return json(400, { ok: false, error: "invalid_days" });
         const name = String(body.name || "Toqi").trim().slice(0, 40) || "Toqi";
         const active = (await listTokens(sql)).filter((t) => !t.revoked_at && (!t.expires_at || Date.parse(t.expires_at) > Date.now()));
