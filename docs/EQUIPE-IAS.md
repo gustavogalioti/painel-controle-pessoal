@@ -52,3 +52,14 @@ Comportamento:
 - **Jarbas:** ainda não está ligado. Falta acrescentar as ferramentas da Equipe no worker (`lumeco-bichinho-virtual`) e guardar a chave como segredo no Cloudflare.
 
 Código: `api/_equipe-lib.js`, `api/equipe.js`, `api/equipe/*.js`, `src/equipe-lib.js`. A página fica em `src/App.jsx` (`EquipePage`, que reusa o `NodeSpace` do C2LZ). Testes: `api/_equipe.test.mjs`.
+
+## ChatGPT (plugins, sem Actions) e outros clientes MCP
+
+Desde 11/12/2026 os GPTs viraram plugins e as Actions sumiram. O painel agora tem um **servidor MCP**:
+
+- Endereço: `https://painel-controle-pearl.vercel.app/api/mcp?k=<chave>` (a chave vai no link, porque o ChatGPT só aceita OAuth ou "sem autenticação").
+- Chave: EQUIPE → 🔑 Acessos → escolher **Completo (link MCP)** → Criar chave → "Copiar link MCP". Revogar a chave corta o acesso na hora.
+- No ChatGPT: Plugins → + → servidor MCP personalizado → colar o link → "Sem autenticação".
+- Ferramentas: 9 da Equipe + `ler_tarefas`, `criar_tarefa`, `ler_ideias`, `criar_ideia`, `ler_diario`, `anotar_diario`, `ler_agenda`, `criar_evento`. A lista mostrada depende dos escopos da chave.
+
+**Link de leitura** (qualquer IA que só abre links): `/api/ler-equipe?k=<chave>` devolve a mesa em Markdown; `&doc=<id>` abre um documento. Só lê.

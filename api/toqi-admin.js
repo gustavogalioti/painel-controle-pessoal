@@ -19,6 +19,8 @@ const PRESETS = {
   write: ["diary:append", "tasks:write", "agenda:write"],
   full: SCOPES,
   equipe: ["equipe:read", "equipe:write"], // EQUIPE DE TRABALHO: um token por IA (o nome do token é o autor)
+  // Servidor MCP (/api/mcp?k=…): Equipe + tarefas, ideias, diário e agenda — para o ChatGPT (plugins) e outros clientes MCP
+  mcp: ["equipe:read", "equipe:write", "tasks:read", "tasks:write", "ideas:read", "ideas:write", "diary:read", "diary:append", "agenda:read", "agenda:write"],
 };
 const MAX_ACTIVE = 20;
 
@@ -46,7 +48,7 @@ export function makeAdminHandler(deps) {
       if (body?.action === "create") {
         const preset = body.preset || "full";
         if (!PRESETS[preset]) return json(400, { ok: false, error: "invalid_preset" });
-        const days = body.days === undefined ? (preset === "equipe" ? 365 : 90) : Number(body.days);
+        const days = body.days === undefined ? (preset === "equipe" || preset === "mcp" ? 365 : 90) : Number(body.days);
         if (!Number.isInteger(days) || days < 1 || days > 365) return json(400, { ok: false, error: "invalid_days" });
         const name = String(body.name || "Toqi").trim().slice(0, 40) || "Toqi";
         const active = (await listTokens(sql)).filter((t) => !t.revoked_at && (!t.expires_at || Date.parse(t.expires_at) > Date.now()));

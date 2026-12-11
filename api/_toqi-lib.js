@@ -22,7 +22,7 @@ import { checkRateLimit, recordFailedAttempt, clearRateLimit, getClientIp } from
 
 export const SCOPES = ["diary:read", "diary:append", "tasks:read", "tasks:write", "agenda:read", "agenda:write"];
 // Escopos da EQUIPE DE TRABALHO (api/equipe.js). Ficam fora de SCOPES para o preset "full" da Toqi não mudar.
-export const EXTRA_SCOPES = ["equipe:read", "equipe:write"];
+export const EXTRA_SCOPES = ["equipe:read", "equipe:write", "ideas:read", "ideas:write"];
 
 export class ToqiError extends Error {
   constructor(status, code, extra = {}) {
