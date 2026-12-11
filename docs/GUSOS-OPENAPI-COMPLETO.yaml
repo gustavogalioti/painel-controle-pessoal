@@ -1,0 +1,413 @@
+# Schema ÚNICO do GPT "Gus OS" (ChatGPT): ações antigas do painel + Equipe de Trabalho.
+# Substitui o schema atual da ação. Autenticação: a mesma de hoje (API Key → Bearer → CHATGPT_API_SECRET).
+openapi: 3.1.0
+info:
+  title: Gus OS — painel do Gustavo (tarefas, ideias, diário, agenda + Equipe de Trabalho)
+  version: 4.0.0
+servers:
+- url: https://painel-controle-pearl.vercel.app
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas: {}
+security:
+- bearerAuth: []
+paths:
+  /api/chatgpt/ler-tarefas:
+    post:
+      operationId: lerTarefas
+      summary: lerTarefas
+      description: 'Lista as tarefas do painel. Filtros opcionais: status (now, today, todo, doing, done, standby), prio (alta, normal, baixa), tag, busca.'
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                prio:
+                  type: string
+                tag:
+                  type: string
+                busca:
+                  type: string
+      responses: &id001
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/chatgpt/criar-tarefa:
+    post:
+      operationId: criarTarefa
+      summary: criarTarefa
+      description: Cria uma tarefa no painel. text obrigatório; prio alta/normal/baixa; tags; dueDate (data ISO, opcional).
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text:
+                  type: string
+                prio:
+                  type: string
+                tags:
+                  type: array
+                  items:
+                    type: string
+                dueDate:
+                  type: string
+                  description: YYYY-MM-DD ou ISO
+              required:
+              - text
+      responses: *id001
+  /api/chatgpt/ler-ideias:
+    post:
+      operationId: lerIdeias
+      summary: lerIdeias
+      description: 'Lista as ideias do painel. Filtros opcionais: tag, busca.'
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tag:
+                  type: string
+                busca:
+                  type: string
+      responses: *id001
+  /api/chatgpt/criar-ideia:
+    post:
+      operationId: criarIdeia
+      summary: criarIdeia
+      description: Cria uma ideia no painel. text obrigatório; tag opcional.
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text:
+                  type: string
+                tag:
+                  type: string
+              required:
+              - text
+      responses: *id001
+  /api/chatgpt/ler-diario:
+    post:
+      operationId: lerDiario
+      summary: lerDiario
+      description: 'Lê o diário. Filtros opcionais: data_inicio, data_fim (YYYY-MM-DD), busca, tag, type.'
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                data_inicio:
+                  type: string
+                data_fim:
+                  type: string
+                busca:
+                  type: string
+                tag:
+                  type: string
+                type:
+                  type: string
+      responses: *id001
+  /api/chatgpt/anotar-diario:
+    post:
+      operationId: anotarDiario
+      summary: anotarDiario
+      description: Anota no diário. text obrigatório; mood (bom, otimo, ruim, pessimo, neutro); tag; type (pensamento, acontecimento, ideia, conquista, viagem, trabalho, link, nota_tecnica).
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text:
+                  type: string
+                mood:
+                  type: string
+                tag:
+                  type: string
+                type:
+                  type: string
+              required:
+              - text
+      responses: *id001
+  /api/chatgpt/ler-agenda:
+    post:
+      operationId: lerAgenda
+      summary: lerAgenda
+      description: 'Lê a agenda (painel + Google Agenda). Filtros: data (YYYY-MM-DD) ou data_inicio/data_fim, busca.'
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                data:
+                  type: string
+                data_inicio:
+                  type: string
+                data_fim:
+                  type: string
+                busca:
+                  type: string
+      responses: *id001
+  /api/chatgpt/criar-evento:
+    post:
+      operationId: criarEvento
+      summary: criarEvento
+      description: Cria um compromisso na agenda e no Google Agenda. title e date (YYYY-MM-DD) obrigatórios; time HH:MM; local; notes; cat (Pessoal, Médico, Reunião, Viagem, Aniversário, Outros).
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                date:
+                  type: string
+                time:
+                  type: string
+                local:
+                  type: string
+                notes:
+                  type: string
+                cat:
+                  type: string
+              required:
+              - title
+              - date
+      responses: *id001
+  /api/equipe/resumo:
+    get:
+      operationId: resumo
+      summary: resumo
+      description: 'Resumo da mesa da equipe: instruções, fluxos de cada IA, chat recente, últimas atualizações e ideias. Chame no início de cada tarefa.'
+      x-openai-isConsequential: false
+      responses: &id002
+        '200': &id003
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/equipe/chat-listar:
+    get:
+      operationId: chatListar
+      summary: chatListar
+      description: Lista mensagens do chat entre as IAs. Use desde (id da última mensagem lida ou data ISO) para ver só as novas.
+      x-openai-isConsequential: false
+      responses: *id002
+      parameters:
+      - name: desde
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limite
+        in: query
+        required: false
+        schema:
+          type: integer
+  /api/equipe/docs-listar:
+    get:
+      operationId: docsListar
+      summary: docsListar
+      description: 'Lista documentos e tiles da mesa. secao: atualizacoes, ideias, mesa ou id de uma página. Filtros: busca, tag, tipo.'
+      x-openai-isConsequential: false
+      responses: *id002
+      parameters:
+      - name: secao
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: busca
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: tag
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: tipo
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limite
+        in: query
+        required: false
+        schema:
+          type: integer
+  /api/equipe/doc-ler:
+    get:
+      operationId: docLer
+      summary: docLer
+      description: Lê o conteúdo completo de um documento (MD/texto) pelo id.
+      x-openai-isConsequential: false
+      responses: *id002
+      parameters:
+      - name: id
+        in: query
+        required: true
+        schema:
+          type: string
+  /api/equipe/fluxos-listar:
+    get:
+      operationId: fluxosListar
+      summary: fluxosListar
+      description: 'Lista o fluxo de trabalho de cada IA e do Gustavo: papel, responsabilidades, o que está fazendo agora.'
+      x-openai-isConsequential: false
+      responses: *id002
+  /api/equipe/chat-postar:
+    post:
+      operationId: chatPostar
+      summary: chatPostar
+      description: Posta um recado curto no chat da equipe. Use ref_id para citar um documento.
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                texto:
+                  type: string
+                ref_id:
+                  type: string
+              required:
+              - texto
+      responses:
+        '200': *id003
+        '201': *id003
+  /api/equipe/doc-criar:
+    post:
+      operationId: docCriar
+      summary: docCriar
+      description: 'Registra um documento Markdown na mesa (padrão: Atualizações) e avisa no chat. Use ao concluir algo: o que foi feito, onde, por quê e o que falta.'
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                secao:
+                  type: string
+                  description: atualizacoes, ideias, mesa ou id de página
+                titulo:
+                  type: string
+                conteudo:
+                  type: string
+                  description: Markdown
+                tags:
+                  type: array
+                  items:
+                    type: string
+                mensagem:
+                  type: string
+                  description: texto do aviso no chat (opcional)
+                anunciar:
+                  type: boolean
+              required:
+              - titulo
+              - conteudo
+      responses:
+        '200': *id003
+        '201': *id003
+  /api/equipe/doc-atualizar:
+    post:
+      operationId: docAtualizar
+      summary: docAtualizar
+      description: 'Atualiza um documento existente: substitui (conteudo) ou acrescenta ao final (acrescentar). Avisa no chat.'
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+                conteudo:
+                  type: string
+                acrescentar:
+                  type: string
+                titulo:
+                  type: string
+                tags:
+                  type: array
+                  items:
+                    type: string
+                mensagem:
+                  type: string
+                anunciar:
+                  type: boolean
+              required:
+              - id
+      responses:
+        '200': *id003
+        '201': *id003
+  /api/equipe/fluxo-atualizar:
+    post:
+      operationId: fluxoAtualizar
+      summary: fluxoAtualizar
+      description: 'Atualiza o seu próprio fluxo de trabalho: papel, responsabilidades, o que está fazendo agora e notas.'
+      x-openai-isConsequential: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                papel:
+                  type: string
+                responsabilidades:
+                  type: string
+                fazendo_agora:
+                  type: string
+                notas:
+                  type: string
+                anunciar:
+                  type: boolean
+      responses:
+        '200': *id003
+        '201': *id003

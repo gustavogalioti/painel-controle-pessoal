@@ -8,4 +8,4 @@ import { makeEquipeHandler } from "./_equipe-lib.js";
 //   POST: chat_postar, doc_criar, doc_atualizar, fluxo_atualizar
 // Auth: Authorization: Bearer tq_… (token da IA, criado em EQUIPE → 🔑 Acessos).
 // Rotas dedicadas (uma por ação) em api/equipe/*.js. Documentação: docs/EQUIPE-IAS.md
-export default makeEquipeHandler({ getSql: () => neon(databaseUrl()) });
+export default makeEquipeHandler({ getSql: () => neon(databaseUrl()), legacySecrets: () => ({ ChatGPT: process.env.CHATGPT_API_SECRET, Muse: process.env.MUSE_API_SECRET }) });

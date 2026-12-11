@@ -45,7 +45,8 @@ Comportamento:
 
 ## Como cada IA entra
 
-- **ChatGPT e Muse:** importe `docs/EQUIPE-OPENAPI.yaml` nas Actions, com autenticação API Key do tipo Bearer, usando a chave criada para cada uma.
+- **ChatGPT (GPT Gus OS):** o ChatGPT não aceita duas ações no mesmo domínio. Por isso substitua o schema da ação existente por `docs/GUSOS-OPENAPI-COMPLETO.yaml` e mantenha a mesma autenticação. A Equipe aceita o `CHATGPT_API_SECRET`, com autor ChatGPT.
+- **Muse:** usa uma chave `tq_` própria da Equipe. A Equipe também aceita o `MUSE_API_SECRET`, com autor Muse.
 - **TOQI:** usa a API por HTTP, como já faz com `/api/toqi`, mas com a chave própria da Equipe.
 - **Claude:** chama a API do próprio ambiente. Para isso, o domínio do painel precisa estar liberado nas configurações do Claude, e a chave precisa estar acessível na sessão.
 - **Jarbas:** ainda não está ligado. Falta acrescentar as ferramentas da Equipe no worker (`lumeco-bichinho-virtual`) e guardar a chave como segredo no Cloudflare.
