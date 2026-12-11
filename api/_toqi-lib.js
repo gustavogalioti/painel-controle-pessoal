@@ -21,6 +21,8 @@ import { kvCasWrite } from "./_kv-cas.js";
 import { checkRateLimit, recordFailedAttempt, clearRateLimit, getClientIp } from "./_auth-lib.js";
 
 export const SCOPES = ["diary:read", "diary:append", "tasks:read", "tasks:write", "agenda:read", "agenda:write"];
+// Escopos da EQUIPE DE TRABALHO (api/equipe.js). Ficam fora de SCOPES para o preset "full" da Toqi não mudar.
+export const EXTRA_SCOPES = ["equipe:read", "equipe:write"];
 
 export class ToqiError extends Error {
   constructor(status, code, extra = {}) {
@@ -117,7 +119,7 @@ export function _resetTablesFlagForTests() { tablesReady = false; }
 
 // ---------- tokens ----------
 export async function createToken(sql, { name, scopes, expiresAt = null }) {
-  const bad = (scopes || []).filter((s) => !SCOPES.includes(s));
+  const bad = (scopes || []).filter((s) => !SCOPES.includes(s) && !EXTRA_SCOPES.includes(s));
   if (!name || !scopes || !scopes.length || bad.length) throw new Error("name e scopes válidos são obrigatórios");
   const id = randomId(6);
   const token = "tq_" + randomId(32);
@@ -162,7 +164,7 @@ export async function clearAuthFailures(sql, req) {
 }
 
 // Limites por token (anti-laço): leituras e escritas por minuto.
-const LIMITS = { read: 120, write: 30 };
+const LIMITS = { read: 120, write: 30, equipe_read: 120, equipe_write: 40 };
 export async function checkTokenRate(sql, tokenId, kind) {
   const since = new Date(Date.now() - 60000).toISOString();
   const rows = await sql`SELECT COUNT(*) AS n FROM integration_audit WHERE token_id=${tokenId} AND kind=${kind} AND ts > ${since}`;
