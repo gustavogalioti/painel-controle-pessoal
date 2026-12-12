@@ -151,3 +151,14 @@ import { POIS, ROOM, YARD, DOOR, OBSTACULOS, R_GATO, ASSENTO, groundHeight, clam
   console.log("brain quintal/clima: OK");
 }
 console.log("pedro-pure.test.mjs: todos os testes passaram");
+
+// constrainPos: parede divisória só tem passagem na porta; móveis empurram pra fora
+{
+  const { constrainPos, DOOR, ROOM } = await import("./pedro/world/pois.js");
+  const wx = ROOM.w / 2;
+  const a = constrainPos(wx - 0.05, -1.0); if (a[0] > wx - 0.2) throw new Error("atravessou a parede fora da porta");
+  const b = constrainPos(wx + 0.05, DOOR.zc); if (b[0] !== wx + 0.05) throw new Error("porta deveria ser livre");
+  const c = constrainPos(-1.4, -1.4); if (c[0] === -1.4 && c[1] === -1.4) throw new Error("poltrona deveria empurrar");
+  const d = constrainPos(0, -5); if (d[1] < -ROOM.d / 2) throw new Error("fora do fundo");
+  console.log("constrainPos: OK");
+}

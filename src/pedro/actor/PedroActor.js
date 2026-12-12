@@ -4,7 +4,7 @@
 // conhecem: moveTo, lookAt, face, play, stopAction, comeToCamera, setMood, setOutfit.
 import * as THREE from "three";
 import { createAnimal } from "../vendor/procedural-animals/index.js";
-import { groundHeight, clampToWorld, routePoints, pushOut } from "../world/pois.js";
+import { groundHeight, clampToWorld, routePoints, pushOut, constrainPos } from "../world/pois.js";
 
 // "Receita" do Pedro (ver docs/PEDRO-VIRTUAL.md): gato ginger rajado, macho, focinho/queixo brancos,
 // olhos dourados. Mudou aqui => rodar `node scripts/pedro-bake.mjs` pra regerar o .animal.
@@ -45,7 +45,13 @@ export class PedroActor {
   get stats() { return this.animal.stats; }
 
   update(dt) {
-    this.animal.update(dt);
+    // passos curtos (≤ 1/40 s, máx. 3): com dt grande (celular a ~15 fps) a lib dá passadas grosseiras e a pata "gruda"
+    const n = Math.max(1, Math.min(3, Math.ceil(dt * 40))), h = dt / n, pos = this.animal.position;
+    for (let i = 0; i < n; i++) {
+      this.animal.update(h);
+      const [cx, cz] = constrainPos(pos.x, pos.z); // nunca dentro de parede/móvel
+      if (cx !== pos.x || cz !== pos.z) { pos.x = cx; pos.z = cz; }
+    }
     const t = this._target;
     if (t) {
       t.t += dt;
