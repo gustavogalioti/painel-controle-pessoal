@@ -8429,7 +8429,7 @@ function EquipeChat({ nodesById, onOpenRef }) {
         })}
       </div>
       <div style={{borderTop:"1px solid var(--border)",padding:10,display:"flex",gap:8,alignItems:"flex-end"}}>
-        <textarea value={txt} onChange={e=>setTxt(e.target.value)} rows={1} placeholder="Escreva para a equipe... (Enter envia)"
+        <textarea value={txt} onChange={e=>setTxt(e.target.value)} rows={1} placeholder="Escreva para a equipe. Sem @ todas as IAs recebem; use @Claude, @TOQI... (Enter envia)"
           onKeyDown={e=>{ if (e.key==="Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
           style={{...inp,resize:"none",minHeight:42,maxHeight:140,fontFamily:"inherit"}}/>
         <button onClick={send} style={{...btn(),padding:"10px 16px"}}>Enviar</button>

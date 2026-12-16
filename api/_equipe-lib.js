@@ -17,7 +17,7 @@ import {
 import { kvBlindWrite } from "./_kv-cas.js";
 import {
   EQ_NODES_KEY, EQ_CHAT_KEY, EQ_FLUXOS_KEY, EQ_FILE_PREFIX, EQ_CHAT_CAP, EQ_DOC_MAX_CHARS,
-  EQ_SECTIONS, eqAgentFromName, eqWithFixed, eqFluxosView, eqNewId, eqPreview,
+  EQ_AGENTS, EQ_SECTIONS, eqAgentFromName, eqWithFixed, eqFluxosView, eqNewId, eqPreview,
 } from "../src/equipe-lib.js";
 
 export const EQUIPE_SCOPES = ["equipe:read", "equipe:write"];
@@ -154,6 +154,68 @@ async function chatListar(ctx, q) {
   }
   const lim = limitOf(q.limite, 50, 300);
   return { total: chat.length, mensagens: list.slice(-lim).map(chatView) };
+}
+
+// ---------- caixa de entrada: o que é para cada IA responder ----------
+// Regras: mensagem do Gustavo sem @ vale para TODAS as IAs; com @Nome (ou @todos) só para as citadas.
+// Mensagem de uma IA só chega a outra IA se citar @Nome (nunca em geral). Disjuntor: depois de 6
+// mensagens seguidas só de IAs (sem o Gustavo no meio), nada mais é entregue — evita conversa infinita.
+const EQ_CAIXA_KEY = "equipe_caixa_v1";
+const CAIXA_JANELA_MS = 12 * 3600 * 1000;
+const CAIXA_MAX_CADEIA = 6;
+const normId = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]/g, "");
+
+export function eqMencoes(text) {
+  const ids = new Set();
+  for (const m of String(text || "").matchAll(/@([\p{L}\p{N}_]+)/gu)) {
+    const t = normId(m[1]);
+    if (["todos", "todas", "equipe", "time"].includes(t)) ids.add("*");
+    const a = EQ_AGENTS.find((x) => x.id !== "gustavo" && (t === x.id || t.startsWith(x.id)));
+    if (a) ids.add(a.id);
+  }
+  return ids;
+}
+
+export function eqDestinada(msg, meuId) {
+  const autor = eqAgentFromName(msg.author).id;
+  if (autor === meuId) return null;
+  const men = eqMencoes(msg.text);
+  if (men.has(meuId)) return "direta";
+  if (autor === "gustavo") return men.size === 0 || men.has("*") ? "geral" : null;
+  return null;
+}
+
+async function caixa(ctx, q) {
+  const chat = await readList(ctx.sql, EQ_CHAT_KEY);
+  const cursores = await readList(ctx.sql, EQ_CAIXA_KEY);
+  const meu = cursores.find((c) => c.id === ctx.agent.id);
+  const idx = meu ? chat.findIndex((m) => m.id === meu.ate) : -1;
+  const candidatas = idx >= 0 ? chat.slice(idx + 1) : chat.filter((m) => m.ts > Date.now() - CAIXA_JANELA_MS);
+  const pendentes = [];
+  for (const m of candidatas) {
+    const motivo = eqDestinada(m, ctx.agent.id);
+    if (!motivo) continue;
+    const i = chat.indexOf(m);
+    let cadeia = 0;
+    for (let j = i; j >= 0 && eqAgentFromName(chat[j].author).id !== "gustavo"; j--) cadeia++;
+    if (cadeia > CAIXA_MAX_CADEIA) continue;
+    pendentes.push({ ...chatView(m), motivo });
+  }
+  const lim = limitOf(q.limite, 20, 50);
+  const ultimo = chat.length ? chat[chat.length - 1].id : null;
+  return { body: { pendentes: pendentes.slice(-lim), cursor: ultimo,
+    como_responder: "Responda cada pendente com chat_postar. Mensagem do Gustavo: responda ao que ele disse (se for geral, seja breve). Para falar com outra IA, comece com @Nome. Não responda recados que não pedem resposta (ex.: avisos de documento). Depois chame caixa_lida com o cursor." } };
+}
+
+async function caixaLida(ctx, b) {
+  const chat = await readList(ctx.sql, EQ_CHAT_KEY);
+  const ate = str(b.cursor ?? b.ate, "cursor", 80, { required: true });
+  if (!chat.some((m) => m.id === ate)) throw new ToqiError(400, "invalid_field", { field: "cursor", reason: "id de mensagem desconhecido; use o cursor devolvido por caixa" });
+  await kvMutate(ctx.sql, EQ_CAIXA_KEY, (list) => {
+    const rest = list.filter((c) => c.id !== ctx.agent.id);
+    return { list: [...rest, { id: ctx.agent.id, ate, ts: Date.now() }], result: true };
+  });
+  return { body: { lida_ate: ate } };
 }
 
 async function chatPostar(ctx, b) {
@@ -293,6 +355,8 @@ export const EQUIPE_ACTIONS = {
   doc_ler:         { method: "GET",  kind: "read",  fn: docLer },
   fluxos_listar:   { method: "GET",  kind: "read",  fn: fluxosListar },
   chat_postar:     { method: "POST", kind: "write", fn: chatPostar },
+  caixa:           { method: "GET",  kind: "read",  fn: caixa },
+  caixa_lida:      { method: "POST", kind: "write", fn: caixaLida },
   doc_criar:       { method: "POST", kind: "write", fn: docCriar },
   doc_atualizar:   { method: "POST", kind: "write", fn: docAtualizar },
   fluxo_atualizar: { method: "POST", kind: "write", fn: fluxoAtualizar },

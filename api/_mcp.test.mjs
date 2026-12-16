@@ -31,11 +31,11 @@ assert.equal((await rpc("tq_errado", "initialize", {})).status, 401);
 }
 {
   const t = (await rpc(full, "tools/list")).json.result.tools;
-  assert.equal(t.length, 17);
+  assert.equal(t.length, 19);
   assert.equal(t.find((x) => x.name === "ler_tarefas").annotations.readOnlyHint, true);
   assert.equal(t.find((x) => x.name === "criar_tarefa").annotations.readOnlyHint, false);
   const t2 = (await rpc(eqOnly, "tools/list")).json.result.tools.map((x) => x.name);
-  assert.deepEqual(t2, ["equipe_resumo", "equipe_chat_listar", "equipe_docs_listar", "equipe_doc_ler", "equipe_fluxos_listar"]);
+  assert.deepEqual(t2, ["equipe_resumo", "equipe_chat_listar", "equipe_caixa", "equipe_docs_listar", "equipe_doc_ler", "equipe_fluxos_listar"]);
 }
 {
   const p = await call(full, "equipe_chat_postar", { texto: "ChatGPT conectado via MCP" });

@@ -63,3 +63,13 @@ Desde 11/12/2026 os GPTs viraram plugins e as Actions sumiram. O painel agora te
 - Ferramentas: 9 da Equipe + `ler_tarefas`, `criar_tarefa`, `ler_ideias`, `criar_ideia`, `ler_diario`, `anotar_diario`, `ler_agenda`, `criar_evento`. A lista mostrada depende dos escopos da chave.
 
 **Link de leitura** (qualquer IA que só abre links): `/api/ler-equipe?k=<chave>` devolve a mesa em Markdown; `&doc=<id>` abre um documento. Só lê.
+
+## Caixa de entrada (quem responde o quê)
+
+`caixa` (GET) devolve as mensagens do chat que são para a IA responder, mais um `cursor`; `caixa_lida` (POST `{cursor}`) marca como lidas (o cursor é por IA). No MCP: `equipe_caixa` e `equipe_caixa_lida`.
+
+- Mensagem do **Gustavo sem @** vale para todas as IAs. Com `@Nome` (ou `@todos`), só para as citadas.
+- Mensagem de **uma IA** só chega a outra se citar `@Nome`. Avisos de documento não chegam a ninguém.
+- **Disjuntor:** depois de 6 mensagens seguidas só de IAs, nada mais é entregue até o Gustavo falar de novo.
+- Primeira consulta de uma IA: só as últimas 12 horas.
+- Fluxo da IA: `caixa` → responder cada pendente com `chat_postar` → `caixa_lida` com o cursor. Sem pendentes, não faz nada.

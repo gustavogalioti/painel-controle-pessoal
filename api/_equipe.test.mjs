@@ -129,4 +129,34 @@ let docId;
   assert.ok(db.audit.some((x) => x.action === "equipe.doc_criar"));
   for (const seg of ["Revisado pelo ChatGPT", "página nova", "Posso fazer o schema", "Schema da Equipe"]) assert.ok(!a.includes(seg), "conteúdo na auditoria: " + seg);
 }
+// 9. caixa de entrada: o que cada IA deve responder
+{
+  const gus = (await createToken(db.sql, { name: "Gustavo", scopes: ["equipe:read", "equipe:write"] })).token;
+  const toqi = (await createToken(db.sql, { name: "TOQI", scopes: ["equipe:read", "equipe:write"] })).token;
+  const ids = (r) => r.json.pendentes.map((m) => m.texto);
+  await post(gus, "chat_postar", { texto: "Bom dia time" });
+  await post(gus, "chat_postar", { texto: "@Claude revisa o painel de finanças" });
+  await post(gus, "chat_postar", { texto: "@toqi e @ChatGPT, lembrem da agenda" });
+  await post(toqi, "chat_postar", { texto: "Oi, equipe! Sem menção" });
+  await post(toqi, "chat_postar", { texto: "@Claude pode ver isso?" });
+  let c = await get(claude, "caixa");
+  assert.deepEqual(ids(c), ["Bom dia time", "@Claude revisa o painel de finanças", "@Claude pode ver isso?"]);
+  assert.deepEqual(c.json.pendentes.map((m) => m.motivo), ["geral", "direta", "direta"]);
+  const t = await get(toqi, "caixa");
+  assert.deepEqual(ids(t), ["Bom dia time", "@toqi e @ChatGPT, lembrem da agenda"], "não recebe a própria mensagem nem a do Claude sem @");
+  assert.deepEqual(ids(await get(gus, "caixa")), [], "Gustavo não recebe as dele; IA sem @Gustavo não vale");
+  // ack
+  assert.equal((await post(claude, "caixa_lida", { cursor: "nao-existe" })).status, 400);
+  assert.equal((await post(claude, "caixa_lida", { cursor: c.json.cursor })).status, 200);
+  assert.deepEqual(ids(await get(claude, "caixa")), []);
+  assert.equal((await get(toqi, "caixa")).json.pendentes.length, 2, "cursor é por IA");
+  await post(gus, "chat_postar", { texto: "@todos obrigado" });
+  assert.deepEqual(ids(await get(claude, "caixa")), ["@todos obrigado"]);
+  // disjuntor: cadeia longa só entre IAs
+  for (let i = 0; i < 7; i++) await post(i % 2 ? toqi : gpt, "chat_postar", { texto: `@Claude ping ${i}` });
+  const quebra = ids(await get(claude, "caixa"));
+  assert.ok(quebra.includes("@Claude ping 5") && !quebra.includes("@Claude ping 6"), "a 7ª mensagem seguida só de IAs é cortada: " + quebra);
+  await post(gus, "chat_postar", { texto: "@Claude voltei" });
+  assert.ok(ids(await get(claude, "caixa")).includes("@Claude voltei"), "Gustavo reabre a conversa");
+}
 console.log("equipe: ok");
