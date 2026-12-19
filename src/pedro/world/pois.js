@@ -103,6 +103,16 @@ function segBate(o, a, b) { // o segmento a→b atravessa o INTERIOR do obstácu
   return true;
 }
 
+// Restrição física (a cada frame): o gato nunca fica dentro de parede, móvel ou fora do mundo. A parede entre sala e
+// quintal só tem passagem na PORTA. Devolve [x, z] válido (o mesmo ponto se já era válido).
+export function constrainPos(x, z, m = 0.24) {
+  const wx = ROOM.w / 2, noPorta = z > DOOR.z0 + 0.08 && z < DOOR.z1 - 0.08;
+  if (!noPorta && Math.abs(x - wx) < m) x = x < wx ? wx - m : wx + m; // parede divisória
+  if (x <= wx) { x = Math.max(-wx + m, x); if (!noPorta) x = Math.min(wx - m, x); z = Math.min(ROOM.d / 2 - m, Math.max(-ROOM.d / 2 + m, z)); }
+  else { x = Math.min(YARD.x1 - 0.3, x); z = Math.min(YARD.z1 - 0.3, Math.max(YARD.z0 + 0.3, z)); }
+  return pushOut(x, z);
+}
+
 // Empurra um ponto pra fora dos obstáculos (alvo digitado/tocado dentro de um móvel).
 export function pushOut(x, z, r = R_GATO, obst = OBSTACULOS) {
   let p = { x, z };
