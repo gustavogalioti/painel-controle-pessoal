@@ -74,3 +74,39 @@ export function eqFluxosView(stored) {
 
 export const eqNewId = (prefix) => `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 export const eqPreview = (text) => String(text || "").replace(/^#+\s*/gm, "").replace(/\s+/g, " ").trim().slice(0, 140);
+
+// ─── Presença (ESCRITÓRIO LIVE) ───
+// Deriva "o que cada um está fazendo agora" só do que já existe na mesa (chat, fluxos, documentos).
+// Sem API nova: a aba usa os mesmos dados que o painel já sincroniza.
+export const EQ_PRESENCA = { falaMs: 60 * 1000, ativoMs: 20 * 60 * 1000, fazendoMs: 3 * 3600 * 1000, ociosoMs: 6 * 3600 * 1000 };
+const tsOf = (v) => (typeof v === "number" ? v : Date.parse(v) || 0);
+
+// estado: "falando" (mandou mensagem há até 1 min) | "trabalhando" | "ocioso" | "ausente"
+export function eqPresenca({ chat, fluxos, nodes, now = Date.now() }) {
+  const msgs = Array.isArray(chat) ? chat : [];
+  const docs = Array.isArray(nodes) ? nodes : [];
+  return eqFluxosView(fluxos).filter((f) => EQ_AGENTS.some((a) => a.id === f.id)).map((f) => {
+    const ag = EQ_AGENTS.find((a) => a.id === f.id);
+    const mine = (name) => eqAgentFromName(name).id === f.id;
+    const myMsgs = msgs.filter((m) => m && mine(m.author));
+    const last = myMsgs[myMsgs.length - 1];
+    const lastMsgTs = last ? tsOf(last.ts) : 0;
+    const docTs = docs.reduce((mx, n) => {
+      const who = n.updatedBy || n.author || "Gustavo";
+      return mine(who) ? Math.max(mx, tsOf(n.updated || n.created)) : mx;
+    }, 0);
+    const fluxoTs = f.updatedBy && mine(f.updatedBy) ? tsOf(f.updated) : 0;
+    const ultima = Math.max(lastMsgTs, docTs, fluxoTs) || null;
+    const idade = ultima ? now - ultima : Infinity;
+    const fazendo = String(f.fazendo || "").trim();
+    const fluxoRecente = fazendo && f.updated && now - tsOf(f.updated) < EQ_PRESENCA.fazendoMs;
+    let estado = "ausente";
+    if (last && now - lastMsgTs < EQ_PRESENCA.falaMs) estado = "falando";
+    else if (idade < EQ_PRESENCA.ativoMs || fluxoRecente) estado = "trabalhando";
+    else if (idade < EQ_PRESENCA.ociosoMs) estado = "ocioso";
+    return {
+      id: ag.id, name: ag.name, color: ag.color, papel: f.papel || "", fazendo: fluxoRecente || estado === "trabalhando" ? fazendo : "",
+      estado, ultima, fala: estado === "falando" ? { texto: String(last.text || ""), ts: lastMsgTs } : null,
+    };
+  });
+}
