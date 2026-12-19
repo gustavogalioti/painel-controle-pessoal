@@ -4,7 +4,8 @@ import DailyCenter from "./DailyCenter.jsx";
 import { PEDRO_ATIVO } from "./pedro-standby.js";
 import { temMencaoJarbas, montarRecadoDeMencao } from "./jarbas-mention-lib.js";
 import { mergeValues } from "./kv-merge-lib.js";
-import { EQ_NODES_KEY, EQ_CHAT_KEY, EQ_FLUXOS_KEY, EQ_FILE_PREFIX, EQ_CHAT_CAP, EQ_AGENTS, eqAgentFromName, eqWithFixed, eqFluxosView, eqNewId, EQ_SECTIONS } from "./equipe-lib.js";
+import { EQ_NODES_KEY, EQ_CHAT_KEY, EQ_FLUXOS_KEY, EQ_FILE_PREFIX, EQ_CHAT_CAP, EQ_AGENTS, eqAgentFromName, eqWithFixed, eqFluxosView, eqNewId, EQ_SECTIONS, eqPresenca } from "./equipe-lib.js";
+import EscritorioLive, { eqEstadoInfo } from "./EscritorioLive.jsx";
 
 // ─── ICONS ───────────────────────────────────────────────────────────────────
 const Icon = ({ path, size = 18, color = "currentColor" }) => (
@@ -8368,13 +8369,13 @@ const eqAgent = name => eqAgentFromName(name);
 const eqWhen = ts => { const d = new Date(ts); const today = new Date().toDateString()===d.toDateString();
   return today ? d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}) : d.toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); };
 
-function EquipeChat({ nodesById, onOpenRef }) {
-  const [msgs, setMsgs, synced] = useKV(EQ_CHAT_KEY, []);
+function EquipeChat({ msgs, setMsgs, synced, nodesById, onOpenRef, prefill }) {
   const list = Array.isArray(msgs) ? msgs : [];
   const [txt, setTxt] = useState("");
   const [who, setWho] = useState(null);
   const boxRef = useRef(null);
   const stick = useRef(true);
+  useEffect(()=>{ if (prefill && prefill.text) setTxt(t => t.includes(prefill.text.trim()) ? t : (prefill.text + t)); },[prefill && prefill.n]); // eslint-disable-line
   const shown = who ? list.filter(m=>eqAgent(m.author).id===who) : list;
   useEffect(()=>{ const el = boxRef.current; if (el && stick.current) el.scrollTop = el.scrollHeight; },[shown.length, who]);
   const onScroll = () => { const el = boxRef.current; if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
@@ -8623,12 +8624,63 @@ function EquipeAcessos({ onClose }) {
   );
 }
 
+// Aba ESCRITÓRIO LIVE: cena em pixel art + lista de quem está fazendo o quê. O chat continua ao lado.
+const eqAgo = ts => { if (!ts) return "sem atividade registrada"; const m = Math.max(0, Math.round((Date.now()-ts)/60000));
+  return m<1 ? "agora mesmo" : m<60 ? `há ${m} min` : m<1440 ? `há ${Math.round(m/60)} h` : `há ${Math.round(m/1440)} d`; };
+function EquipeEscritorio({ nodes, chat, fluxos, onMention, onFluxo }) {
+  const [tick, setTick] = useState(0);
+  const [sel, setSel] = useState(null);
+  useEffect(()=>{ const i = setInterval(()=>setTick(x=>x+1), 5000); return ()=>clearInterval(i); },[]);
+  const agents = useMemo(()=>eqPresenca({ chat, fluxos, nodes, now: Date.now() }),[chat, fluxos, nodes, tick]); // eslint-disable-line
+  const docs = (Array.isArray(nodes)?nodes:[]).filter(n=>n.kind!=="folder" && n.parentId===EQ_SECTIONS.atualizacoes.id).sort((a,b)=>(b.updated||b.created||0)-(a.updated||a.created||0));
+  const board = docs[0] ? `${docs[0].title} — ${docs[0].updatedBy||docs[0].author||"Gustavo"}` : "";
+  const cur = agents.find(a=>a.id===sel);
+  const trabalhando = agents.filter(a=>a.estado==="trabalhando"||a.estado==="falando").length;
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+        <span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:11,fontWeight:800,letterSpacing:0.8,color:"#dc2626"}}>
+          <span style={{width:8,height:8,borderRadius:"50%",background:"#dc2626",animation:"eq-pulse 1.4s ease-in-out infinite"}}/>AO VIVO</span>
+        <span style={{fontSize:12,color:"var(--text-3)"}}>{trabalhando ? `${trabalhando} de ${agents.length} em atividade agora` : "Escritório tranquilo agora"}</span>
+      </div>
+      <EscritorioLive agents={agents} selectedId={sel} onSelect={id=>setSel(s=>s===id?null:id)} board={board}/>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(150px,1fr))",gap:6}}>
+        {agents.map(a=>{ const info = eqEstadoInfo(a.estado); return (
+          <button key={a.id} onClick={()=>setSel(s=>s===a.id?null:a.id)} style={{textAlign:"left",padding:"7px 10px",borderRadius:12,cursor:"pointer",background:sel===a.id?"var(--bg-input)":"var(--bg-card)",
+            border:`1px solid ${sel===a.id?a.color:"var(--border)"}`,color:"var(--text-1)",display:"flex",flexDirection:"column",gap:2,minWidth:0}}>
+            <span style={{display:"flex",alignItems:"center",gap:6,fontWeight:800,fontSize:13}}><span style={{width:9,height:9,borderRadius:"50%",background:a.color,flexShrink:0}}/>{a.name}<span style={{marginLeft:"auto",fontSize:12}}>{info.emoji}</span></span>
+            <span style={{fontSize:11.5,color:"var(--text-3)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{a.fazendo || info.label}</span>
+          </button>); })}
+      </div>
+      {cur && (
+        <div style={{border:`1px solid ${cur.color}`,borderRadius:14,padding:14,display:"flex",flexDirection:"column",gap:8,background:"var(--bg-card)"}}>
+          <div style={{display:"flex",alignItems:"baseline",gap:8,flexWrap:"wrap"}}>
+            <b style={{fontSize:15,color:cur.color}}>{cur.name}</b>
+            <span style={{fontSize:12,color:"var(--text-3)"}}>{cur.papel || "sem papel definido"}</span>
+            <span style={{marginLeft:"auto",fontSize:12}}>{eqEstadoInfo(cur.estado).emoji} {eqEstadoInfo(cur.estado).label} · {eqAgo(cur.ultima)}</span>
+          </div>
+          {cur.fazendo && <div style={{fontSize:13.5}}><b>Fazendo agora:</b> {cur.fazendo}</div>}
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+            {cur.id!=="gustavo" && <button onClick={()=>onMention(cur.name)} style={{...btn(),padding:"7px 12px",fontSize:12.5}}>💬 Falar com @{cur.name}</button>}
+            <button onClick={onFluxo} style={{...btn("var(--bg-input)"),color:"var(--text-1)",padding:"7px 12px",fontSize:12.5}}>Ver fluxo de trabalho</button>
+          </div>
+        </div>
+      )}
+      <div style={{fontSize:11.5,color:"var(--text-3)",lineHeight:1.5}}>
+        Versão inicial: o estado vem do que cada um faz na Equipe (chat, documentos e fluxo). Mensagem recente = falando; atividade nos últimos 20 min = na mesa; até 6 h = no cafezinho; depois disso, no sofá.
+      </div>
+    </div>
+  );
+}
+
 function EquipePage() {
   const [view, setView] = useState("mesa");
+  const [aba, setAba] = useState("mesa"); // mesa | escritorio
+  const [prefill, setPrefill] = useState(null);
   const [viewReq, setViewReq] = useState(null);
   const [acessos, setAcessos] = useState(false);
   const [nodes] = useKV(EQ_NODES_KEY, []);
-  const [, setMsgs] = useKV(EQ_CHAT_KEY, []);
+  const [msgs, setMsgs, chatSynced] = useKV(EQ_CHAT_KEY, []); // uma só instância: chat e escritório enxergam a mesma mensagem na hora
   const [fluxos] = useKV(EQ_FLUXOS_KEY, []);
   const nodesById = useMemo(()=>Object.fromEntries((Array.isArray(nodes)?nodes:[]).map(n=>[n.id,n])),[nodes]);
   const fixedIds = Object.values(EQ_SECTIONS).map(s=>s.id);
@@ -8647,15 +8699,23 @@ function EquipePage() {
         </div>
         <button onClick={()=>setAcessos(true)} style={{...btn("var(--bg-card)"),color:"var(--text-1)",border:"1px solid var(--border)",display:"flex",alignItems:"center",gap:6}}><Icon path={I.lock} size={14}/> Acessos das IAs</button>
       </div>
+      <div style={{display:"flex",gap:6,marginBottom:14,flexWrap:"wrap"}}>
+        {[["mesa","🗂️ Mesa"],["escritorio","🏢 ESCRITÓRIO LIVE"]].map(([k,l])=>(
+          <button key={k} onClick={()=>setAba(k)} style={{padding:"8px 16px",borderRadius:20,fontSize:13,fontWeight:800,cursor:"pointer",
+            border:`1px solid ${aba===k?"var(--accent)":"var(--border)"}`,background:aba===k?"var(--accent)":"var(--bg-card)",color:aba===k?"#fff":"var(--text-2)"}}>{l}</button>
+        ))}
+      </div>
       <div className="eq-layout">
         <div style={{minWidth:0}}>
-          {view==="fluxos"
+          {aba==="escritorio"
+            ? <EquipeEscritorio nodes={nodes} chat={msgs} fluxos={fluxos} onMention={nome=>setPrefill({ text:`@${nome} `, n:Date.now() })} onFluxo={()=>{ setAba("mesa"); setView("fluxos"); }}/>
+            : view==="fluxos"
             ? <EquipeFluxos onBack={()=>setView("mesa")}/>
             : <NodeSpace nodesKey={EQ_NODES_KEY} filePrefix={EQ_FILE_PREFIX} rootLabel="Equipe" rootEmoji="🤝" author="Gustavo" textify showAuthor
                 seed={eqWithFixed} onCreated={onCreated} viewRequest={viewReq}
                 extraRootTiles={[{ id:"fluxos", title:"Fluxos de Trabalho", sub: ativos ? `${ativos} em andamento` : "quem faz o quê", icon:"rows", color:"#1a5c3a", onClick:()=>setView("fluxos") }]}/>}
         </div>
-        <EquipeChat nodesById={nodesById} onOpenRef={id=>{ setView("mesa"); setViewReq({ id, n: Date.now() }); }}/>
+        <EquipeChat msgs={msgs} setMsgs={setMsgs} synced={chatSynced} nodesById={nodesById} prefill={prefill} onOpenRef={id=>{ setAba("mesa"); setView("mesa"); setViewReq({ id, n: Date.now() }); }}/>
       </div>
       {acessos && <EquipeAcessos onClose={()=>setAcessos(false)}/>}
     </div>

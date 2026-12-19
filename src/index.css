@@ -531,3 +531,5 @@ span.cap1{display:inline-block}
 .eq-md th, .eq-md td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
 .eq-md hr { border: none; border-top: 1px solid var(--border); margin: 12px 0; }
 .eq-md a { color: var(--accent); }
+
+@keyframes eq-pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }
