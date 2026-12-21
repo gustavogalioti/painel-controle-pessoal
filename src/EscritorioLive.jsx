@@ -8,7 +8,7 @@ import { createRenderer, W, H, VIEW } from "./escritorio-render.js";
 
 const ESTADO = {
   falando: { emoji: "💬", label: "falando" }, trabalhando: { emoji: "⌨️", label: "trabalhando" },
-  ocioso: { emoji: "☕", label: "na sala de descanso" }, ausente: { emoji: "💤", label: "ausente" },
+  ocioso: { emoji: "🙂", label: "disponível" }, ausente: { emoji: "💤", label: "ausente" },
 };
 export const eqEstadoInfo = (e) => ESTADO[e] || ESTADO.ausente;
 
@@ -24,7 +24,11 @@ export default function EscritorioLive({ agents, onSelect, selectedId, board, on
   agentsRef.current = agents;
   const key = agents.map((a) => a.id + a.estado + (a.fala?.texto || "")).join("|");
 
-  useEffect(() => { simRef.current.setAgents(agents.map((a) => ({ id: a.id, estado: a.estado, fala: a.fala }))); }, [key]); // eslint-disable-line
+  // Mesmo critério do 3D: das 7h às 22h quem não está ativo fica na mesa (sem dormir no sofá o dia todo).
+  useEffect(() => {
+    const h = new Date().getHours(), expediente = h >= 7 && h < 22;
+    simRef.current.setAgents(agents.map((a) => ({ id: a.id, estado: expediente && (a.estado === "ocioso" || a.estado === "ausente") ? "trabalhando" : a.estado, fala: a.fala })));
+  }, [key]); // eslint-disable-line
 
   useEffect(() => {
     const box = boxRef.current, cv = cvRef.current; if (!box || !cv) return;

@@ -539,3 +539,7 @@ span.cap1{display:inline-block}
 @media (max-width: 900px) { .eq-layout.eq-office { grid-template-columns: 1fr; } }
 .eq-bub { margin-bottom: 2px; padding: 1px calc(var(--u,1.4)*3px); border-radius: 8px; background: #fff; color: #111827; font-size: max(13px, calc(var(--u,1.4)*7px)); line-height: 1.25; box-shadow: 0 1px 4px rgba(0,0,0,.3); max-width: calc(var(--u,1.4)*90px); text-align: center; word-break: break-word; }
 .eq-bub[data-fala="1"] { font-size: max(10.5px, calc(var(--u,1.4)*5.6px)); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: left; padding: 2px calc(var(--u,1.4)*4px); }
+
+/* ESCRITÓRIO LIVE 3D: altura do iframe */
+.eq-office3d { aspect-ratio: 16 / 10; min-height: 340px; }
+@media (max-width: 900px) { .eq-office3d { aspect-ratio: 1 / 1; min-height: 0; } }

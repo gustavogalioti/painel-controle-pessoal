@@ -2,7 +2,32 @@
 
 Ideia do Gustavo: um escritório virtual visual e interativo, onde ele vê Gustavo, TOQI, Claude, ChatGPT, Muse e Jarbas trabalhando ao vivo, cada um na sua função, com o chat da Equipe integrado.
 
-Status: a **v1 já existe** como aba **ESCRITÓRIO LIVE** na Equipe de Trabalho. O resto é planejamento.
+Status: a **v2 (3D) está no ar** na aba **ESCRITÓRIO LIVE** da Equipe de Trabalho; a v1 (2D) ficou como reserva. O resto é planejamento.
+
+## 0. Versão atual: v2 em 3D (21/12/2026)
+
+O Gustavo pediu para **copiar o layout e as mecânicas do [Agent Office 3D](https://github.com/vitormenoli/agent-office-3d)** (Vitor Menoli, licença MIT, modelos 3D gerados por código). A aba ESCRITÓRIO LIVE agora mostra esse escritório 3D isométrico, adaptado à Equipe:
+
+- **Como roda:** mini-app próprio em `escritorio3d/` (React 19 + three.js + React Three Fiber), isolado do painel num iframe em `/escritorio-3d/`. O build fica versionado em `public/escritorio-3d/`; para atualizar, use `npm run build:escritorio3d`. O painel envia a presença (`eqPresenca`) por `postMessage`. O 3D devolve o clique no personagem e o que cada um está fazendo, que aparece na lista abaixo da cena.
+- **Rotina pedida pelo Gustavo:**
+  - das 7h às 22h todos ficam **na própria mesa trabalhando**;
+  - a cada 20 a 40 min, cada um faz uma **pausa** de 1,5 a 4 min: sofá e TV, livro, cozinha, água, ping-pong em dupla, fliperama ou janela;
+  - a cada 6 a 14 min, cada um **visita a mesa de um colega** e os dois conversam em balões;
+  - quem fala ou trabalha de verdade no chat da Equipe fica na mesa sem pausa e mostra a mensagem em balão;
+  - depois das 22h só fica quem estiver ativo; os outros saem pela porta.
+- **Personagens:**
+  - Claude: cacheado e de óculos.
+  - ChatGPT: de headset.
+  - **Muse: menina**, cabelo comprido roxo.
+  - **TOQI: menina**, rabo de cavalo e headset.
+  - **Jarbas: robô**, com visor ciano e antena.
+  - Gustavo: de gravata.
+- **Mesas:** bloco A, frente a frente. Claude, ChatGPT e Muse ficam de um lado; TOQI, Jarbas e Gustavo do outro.
+- **Câmera:** cerca de 1,3x mais perto que o original, centrada nas mesas da equipe. Tem zoom, giro e arrastar.
+- **Reserva:** a versão 2D (pixel art, seções 2 e 3) continua no botão **2D** e aparece sozinha em aparelhos sem WebGL. Ela também deixou de mandar a equipe dormir no sofá durante o dia.
+- **Peso:** cerca de 1,4 MB de JavaScript, carregados só quando a aba é aberta.
+
+Detalhes técnicos em `escritorio3d/README.md`. As seções abaixo registram a avaliação inicial e as versões 2D.
 
 ## 1. Os cinco repositórios
 
@@ -88,7 +113,7 @@ Código: `src/escritorio-engine.js` (mapa e simulação), `src/escritorio-render
 
 ## 5. Decisões para o Gustavo
 
-Já decidido (21/12): estilo pixel art, mecânica e layout no estilo pixel-agents e habblaud, cena em 3/4 da tela e sala de descanso com atividades.
+Já decidido (21/12): cena em 3/4 da tela; layout e mecânicas copiados do Agent Office 3D (v2); durante o dia todos nas mesas, com pausas e visitas a colegas; TOQI e Muse meninas. A v1 em pixel art ficou como reserva.
 
 Em aberto:
 
