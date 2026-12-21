@@ -6,6 +6,7 @@ import { temMencaoJarbas, montarRecadoDeMencao } from "./jarbas-mention-lib.js";
 import { mergeValues } from "./kv-merge-lib.js";
 import { EQ_NODES_KEY, EQ_CHAT_KEY, EQ_FLUXOS_KEY, EQ_FILE_PREFIX, EQ_CHAT_CAP, EQ_AGENTS, eqAgentFromName, eqWithFixed, eqFluxosView, eqNewId, EQ_SECTIONS, eqPresenca } from "./equipe-lib.js";
 import EscritorioLive, { eqEstadoInfo } from "./EscritorioLive.jsx";
+import Escritorio3D from "./Escritorio3D.jsx";
 
 // ─── ICONS ───────────────────────────────────────────────────────────────────
 const Icon = ({ path, size = 18, color = "currentColor" }) => (
@@ -8645,7 +8646,9 @@ function EquipeEscritorio({ nodes, chat, fluxos, onMention, onFluxo }) {
           <span style={{width:8,height:8,borderRadius:"50%",background:"#dc2626",animation:"eq-pulse 1.4s ease-in-out infinite"}}/>AO VIVO</span>
         <span style={{fontSize:12,color:"var(--text-3)"}}>{trabalhando ? `${trabalhando} de ${agents.length} em atividade agora` : "Escritório tranquilo agora"}</span>
       </div>
-      <EscritorioLive agents={agents} selectedId={sel} onSelect={id=>setSel(s=>s===id?null:id)} board={board} onActivity={onActivity}/>
+      <Escritorio3D agents={agents} selectedId={sel} onActivity={onActivity}
+        onSelect={(id, from)=>setSel(s=>from==="3d" ? id : (s===id?null:id))}
+        fallback={<EscritorioLive agents={agents} selectedId={sel} onSelect={id=>setSel(s=>s===id?null:id)} board={board} onActivity={onActivity}/>}/>
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(150px,1fr))",gap:6}}>
         {agents.map(a=>{ const info = eqEstadoInfo(a.estado); return (
           <button key={a.id} onClick={()=>setSel(s=>s===a.id?null:a.id)} style={{textAlign:"left",padding:"7px 10px",borderRadius:12,cursor:"pointer",background:sel===a.id?"var(--bg-input)":"var(--bg-card)",
@@ -8669,7 +8672,7 @@ function EquipeEscritorio({ nodes, chat, fluxos, onMention, onFluxo }) {
         </div>
       )}
       <div style={{fontSize:11.5,color:"var(--text-3)",lineHeight:1.5}}>
-        Na mesa quem fala ou trabalha na Equipe (últimos 20 min). Depois disso vai para a sala de descanso — TV, videogame, livro, lanche, café, fliperama e papo — e dorme no sofá após 6 h sem atividade.
+        Das 7h às 22h todos ficam nas mesas e, de tempos em tempos, fazem pausas (TV, livro, lanche, ping-pong, fliperama) ou vão conversar na mesa de um colega. Quem fala ou trabalha de verdade na Equipe fica na mesa sem pausa. Depois das 22h só fica quem estiver ativo.
       </div>
     </div>
   );
