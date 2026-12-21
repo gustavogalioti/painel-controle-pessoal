@@ -4,6 +4,8 @@ import { TILE, COLS, ROWS, DOWN, UP, LEFT, RIGHT, DIV_COL, DOOR_ROWS, FURNITURE,
 
 export const W = COLS * TILE; // 576
 export const H = ROWS * TILE; // 288
+// câmera um pouco mais perto: corta a borda (só as paredes laterais e a faixa de cima da parede; nada de móvel ou personagem)
+export const VIEW = { x: 16, y: 6, w: 544, h: 282 };
 
 export const LOOK = {
   claude:  { skin: "#f2c9a0", hair: "#5a3420", shirt: "#d9622b", pants: "#374151", style: "short" },

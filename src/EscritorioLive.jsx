@@ -4,7 +4,7 @@
 // Mecânica inspirada em pixel-agents (MIT) e habblaud (MIT); arte e código próprios.
 import React, { useEffect, useRef, useMemo } from "react";
 import { createSim } from "./escritorio-engine.js";
-import { createRenderer, W, H } from "./escritorio-render.js";
+import { createRenderer, W, H, VIEW } from "./escritorio-render.js";
 
 const ESTADO = {
   falando: { emoji: "💬", label: "falando" }, trabalhando: { emoji: "⌨️", label: "trabalhando" },
@@ -33,8 +33,8 @@ export default function EscritorioLive({ agents, onSelect, selectedId, board, on
     const off = offRef.current, octx = off.getContext("2d"), ctx = cv.getContext("2d");
     const fit = () => {
       const w = box.clientWidth, dpr = Math.min(2, window.devicePixelRatio || 1);
-      cv.width = Math.round(w * dpr); cv.height = Math.round((w * H / W) * dpr);
-      box.style.setProperty("--u", (w / W).toFixed(4));
+      cv.width = Math.round(w * dpr); cv.height = Math.round((w * VIEW.h / VIEW.w) * dpr);
+      box.style.setProperty("--u", (w / VIEW.w).toFixed(4));
     };
     fit();
     const ro = new ResizeObserver(fit); ro.observe(box);
@@ -48,7 +48,7 @@ export default function EscritorioLive({ agents, onSelect, selectedId, board, on
       const sim = simRef.current;
       sim.step(step);
       rendRef.current.draw(octx, sim, agentsRef.current, nowMs / 1000, hour);
-      ctx.imageSmoothingEnabled = false; ctx.drawImage(off, 0, 0, cv.width, cv.height);
+      ctx.imageSmoothingEnabled = false; ctx.drawImage(off, VIEW.x, VIEW.y, VIEW.w, VIEW.h, 0, 0, cv.width, cv.height);
       // posição dos rótulos; quem está colado em outro sobe um degrau para o nome não ficar por cima
       const pos = [];
       for (const a of agentsRef.current) {
@@ -61,7 +61,7 @@ export default function EscritorioLive({ agents, onSelect, selectedId, board, on
       for (const { a, ch, x, top } of pos) {
         const el = tagRefs.current[a.id], bub = bubRefs.current[a.id]; if (!el) continue;
         const moving = ch.path.length > 0;
-        el.style.left = (x / W) * 100 + "%"; el.style.top = (top / H) * 100 + "%";
+        el.style.left = ((x - VIEW.x) / VIEW.w) * 100 + "%"; el.style.top = ((top - VIEW.y) / VIEW.h) * 100 + "%";
         const b = ch.bubble;
         if (bub) {
           if (b) { if (bub.dataset.t !== b.text) { bub.textContent = b.text; bub.dataset.t = b.text; } bub.dataset.fala = b.fala ? "1" : ""; bub.style.display = b.fala ? "-webkit-box" : "block"; }
@@ -77,9 +77,9 @@ export default function EscritorioLive({ agents, onSelect, selectedId, board, on
   }, [reduce]); // eslint-disable-line
 
   return (
-    <div ref={boxRef} style={{ position: "relative", width: "100%", aspectRatio: `${W}/${H}`, borderRadius: 14, overflow: "hidden", border: "1px solid var(--border)", background: "#65748f", "--u": 1.4 }}>
+    <div ref={boxRef} style={{ position: "relative", width: "100%", aspectRatio: `${VIEW.w}/${VIEW.h}`, borderRadius: 14, overflow: "hidden", border: "1px solid var(--border)", background: "#65748f", "--u": 1.4 }}>
       <canvas ref={cvRef} style={{ width: "100%", height: "100%", display: "block", imageRendering: "pixelated" }} aria-label="Escritório virtual da equipe"/>
-      <div style={{ position: "absolute", left: "15.1%", top: "2.9%", width: "19.2%", height: "10%", padding: "calc(var(--u)*1px) calc(var(--u)*3px)", overflow: "hidden", color: "#111827", fontSize: "calc(var(--u)*5.6px)", lineHeight: 1.2, pointerEvents: "none" }}>
+      <div style={{ position: "absolute", left: "12.9%", top: "0.4%", width: "20.6%", height: "12%", padding: "calc(var(--u)*1px) calc(var(--u)*3px)", overflow: "hidden", color: "#111827", fontSize: "calc(var(--u)*5.6px)", lineHeight: 1.2, pointerEvents: "none" }}>
         <b style={{ display: "block" }}>📌 Atualizações</b>
         <span style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{board || "Nada novo ainda."}</span>
       </div>
