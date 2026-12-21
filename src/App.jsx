@@ -8630,6 +8630,8 @@ const eqAgo = ts => { if (!ts) return "sem atividade registrada"; const m = Math
 function EquipeEscritorio({ nodes, chat, fluxos, onMention, onFluxo }) {
   const [tick, setTick] = useState(0);
   const [sel, setSel] = useState(null);
+  const [acts, setActs] = useState({}); // o que cada um está fazendo na cena (vem do motor do escritório)
+  const onActivity = useCallback((id, label)=>setActs(p=>p[id]===label?p:{...p,[id]:label}),[]);
   useEffect(()=>{ const i = setInterval(()=>setTick(x=>x+1), 5000); return ()=>clearInterval(i); },[]);
   const agents = useMemo(()=>eqPresenca({ chat, fluxos, nodes, now: Date.now() }),[chat, fluxos, nodes, tick]); // eslint-disable-line
   const docs = (Array.isArray(nodes)?nodes:[]).filter(n=>n.kind!=="folder" && n.parentId===EQ_SECTIONS.atualizacoes.id).sort((a,b)=>(b.updated||b.created||0)-(a.updated||a.created||0));
@@ -8643,13 +8645,13 @@ function EquipeEscritorio({ nodes, chat, fluxos, onMention, onFluxo }) {
           <span style={{width:8,height:8,borderRadius:"50%",background:"#dc2626",animation:"eq-pulse 1.4s ease-in-out infinite"}}/>AO VIVO</span>
         <span style={{fontSize:12,color:"var(--text-3)"}}>{trabalhando ? `${trabalhando} de ${agents.length} em atividade agora` : "Escritório tranquilo agora"}</span>
       </div>
-      <EscritorioLive agents={agents} selectedId={sel} onSelect={id=>setSel(s=>s===id?null:id)} board={board}/>
+      <EscritorioLive agents={agents} selectedId={sel} onSelect={id=>setSel(s=>s===id?null:id)} board={board} onActivity={onActivity}/>
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(150px,1fr))",gap:6}}>
         {agents.map(a=>{ const info = eqEstadoInfo(a.estado); return (
           <button key={a.id} onClick={()=>setSel(s=>s===a.id?null:a.id)} style={{textAlign:"left",padding:"7px 10px",borderRadius:12,cursor:"pointer",background:sel===a.id?"var(--bg-input)":"var(--bg-card)",
             border:`1px solid ${sel===a.id?a.color:"var(--border)"}`,color:"var(--text-1)",display:"flex",flexDirection:"column",gap:2,minWidth:0}}>
             <span style={{display:"flex",alignItems:"center",gap:6,fontWeight:800,fontSize:13}}><span style={{width:9,height:9,borderRadius:"50%",background:a.color,flexShrink:0}}/>{a.name}<span style={{marginLeft:"auto",fontSize:12}}>{info.emoji}</span></span>
-            <span style={{fontSize:11.5,color:"var(--text-3)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{a.fazendo || info.label}</span>
+            <span style={{fontSize:11.5,color:"var(--text-3)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{a.fazendo || acts[a.id] || info.label}</span>
           </button>); })}
       </div>
       {cur && (
@@ -8657,7 +8659,7 @@ function EquipeEscritorio({ nodes, chat, fluxos, onMention, onFluxo }) {
           <div style={{display:"flex",alignItems:"baseline",gap:8,flexWrap:"wrap"}}>
             <b style={{fontSize:15,color:cur.color}}>{cur.name}</b>
             <span style={{fontSize:12,color:"var(--text-3)"}}>{cur.papel || "sem papel definido"}</span>
-            <span style={{marginLeft:"auto",fontSize:12}}>{eqEstadoInfo(cur.estado).emoji} {eqEstadoInfo(cur.estado).label} · {eqAgo(cur.ultima)}</span>
+            <span style={{marginLeft:"auto",fontSize:12}}>{eqEstadoInfo(cur.estado).emoji} {acts[cur.id] || eqEstadoInfo(cur.estado).label} · {eqAgo(cur.ultima)}</span>
           </div>
           {cur.fazendo && <div style={{fontSize:13.5}}><b>Fazendo agora:</b> {cur.fazendo}</div>}
           <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
@@ -8667,7 +8669,7 @@ function EquipeEscritorio({ nodes, chat, fluxos, onMention, onFluxo }) {
         </div>
       )}
       <div style={{fontSize:11.5,color:"var(--text-3)",lineHeight:1.5}}>
-        Versão inicial: o estado vem do que cada um faz na Equipe (chat, documentos e fluxo). Mensagem recente = falando; atividade nos últimos 20 min = na mesa; até 6 h = no cafezinho; depois disso, no sofá.
+        Na mesa quem fala ou trabalha na Equipe (últimos 20 min). Depois disso vai para a sala de descanso — TV, videogame, livro, lanche, café, fliperama e papo — e dorme no sofá após 6 h sem atividade.
       </div>
     </div>
   );
@@ -8705,7 +8707,7 @@ function EquipePage() {
             border:`1px solid ${aba===k?"var(--accent)":"var(--border)"}`,background:aba===k?"var(--accent)":"var(--bg-card)",color:aba===k?"#fff":"var(--text-2)"}}>{l}</button>
         ))}
       </div>
-      <div className="eq-layout">
+      <div className={"eq-layout"+(aba==="escritorio"?" eq-office":"")}>
         <div style={{minWidth:0}}>
           {aba==="escritorio"
             ? <EquipeEscritorio nodes={nodes} chat={msgs} fluxos={fluxos} onMention={nome=>setPrefill({ text:`@${nome} `, n:Date.now() })} onFluxo={()=>{ setAba("mesa"); setView("fluxos"); }}/>
