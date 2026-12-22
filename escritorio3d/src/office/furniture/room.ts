@@ -36,7 +36,8 @@ export function buildRoom(kit: Kit): void {
   const sd = SLAB.maxZ - SLAB.minZ;
   const scx = (SLAB.maxX + SLAB.minX) / 2;
   const scz = (SLAB.maxZ + SLAB.minZ) / 2;
-  kit.box('matte', '#2b2723', sw, SLAB.thickness, sd, scx, -SLAB.thickness / 2 - 0.002, scz, { cast: false });
+  // Painel: topo da laje 3 cm abaixo do piso (com 2 mm o piso "piscava" em GPUs de celular/tablet por falta de precisão de profundidade).
+  kit.box('matte', '#2b2723', sw, SLAB.thickness, sd, scx, -SLAB.thickness / 2 - 0.03, scz, { cast: false });
   kit.box('matte', '#1b1a18', sw - 0.5, 0.25, sd - 0.5, scx, -SLAB.thickness - 0.125, scz, { cast: false });
   // warm wood trim along the open front edges
   kit.box('satin', PALETTE.walnut, 0.06, 0.06, sd, SLAB.maxX - 0.03, -0.028, scz, { cast: false });

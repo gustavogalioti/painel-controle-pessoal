@@ -158,7 +158,7 @@ export default function OfficeCanvas({ variant, className }: OfficeCanvasProps) 
             dpr={config.dpr}
             shadows={config.shadows ? { enabled: true, type: THREE.PCFShadowMap } : false}
             frameloop={inView ? 'always' : 'never'}
-            camera={{ position: [30, 30, 30], zoom: 30, near: 0.1, far: 400 }}
+            camera={{ position: [30, 30, 30], zoom: 30, near: 0.1, far: 160 }}
             gl={{ antialias: !config.postFx, powerPreference: 'high-performance', alpha: false, stencil: false }}
             ref={watchCanvas}
             role="img"

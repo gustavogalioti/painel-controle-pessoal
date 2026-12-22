@@ -87,8 +87,9 @@ export function CameraRig() {
     fit.current = z;
     camera.zoom = z;
     camera.userData.baseZoom = z;
+    // Painel: profundidade curta = mais precisão no celular/tablet (evita o piso piscando).
     camera.near = 0.1;
-    camera.far = 400;
+    camera.far = RADIUS + 50;
     placeCamera(camera, home, DEFAULT_AZIMUTH, DEFAULT_POLAR);
     camera.updateProjectionMatrix();
     controls.current?.target.copy(home);

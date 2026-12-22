@@ -42,25 +42,25 @@ export function Floor({ onEmptyClick }: FloorProps) {
         <planeGeometry args={[w, d]} />
         <meshStandardMaterial map={tex.wood} roughness={0.72} metalness={0} />
       </mesh>
-      <mesh rotation={ROT} position={[(k.minX + k.maxX) / 2, 0.003, (k.minZ + k.maxZ) / 2]} receiveShadow>
+      <mesh rotation={ROT} position={[(k.minX + k.maxX) / 2, 0.012, (k.minZ + k.maxZ) / 2]} receiveShadow>
         <planeGeometry args={[k.maxX - k.minX, k.maxZ - k.minZ]} />
         <meshStandardMaterial map={tex.tile} roughness={0.45} polygonOffset polygonOffsetFactor={-1} />
       </mesh>
-      <mesh rotation={ROT} position={[(m.minX + m.maxX) / 2, 0.003, (m.minZ + m.maxZ) / 2]} receiveShadow>
+      <mesh rotation={ROT} position={[(m.minX + m.maxX) / 2, 0.012, (m.minZ + m.maxZ) / 2]} receiveShadow>
         <planeGeometry args={[m.maxX - m.minX, m.maxZ - m.minZ]} />
         <meshStandardMaterial map={tex.carpet} roughness={0.98} polygonOffset polygonOffsetFactor={-1} />
       </mesh>
-      <mesh rotation={ROT} position={[r.x, 0.008, r.z]} receiveShadow>
+      <mesh rotation={ROT} position={[r.x, 0.018, r.z]} receiveShadow>
         <planeGeometry args={[r.w, r.d]} />
         <meshStandardMaterial map={tex.rug} roughness={0.98} polygonOffset polygonOffsetFactor={-2} />
       </mesh>
       {WORKSPACE_RUGS.map((wr, i) => (
-        <mesh key={i} rotation={ROT} position={[wr.x, 0.006, wr.z]} receiveShadow>
+        <mesh key={i} rotation={ROT} position={[wr.x, 0.016, wr.z]} receiveShadow>
           <planeGeometry args={[wr.w, wr.d]} />
           <meshStandardMaterial map={tex.work} roughness={0.96} polygonOffset polygonOffsetFactor={-2} />
         </mesh>
       ))}
-      <mesh rotation={ROT} position={[dm.x, 0.008, dm.z]} receiveShadow>
+      <mesh rotation={ROT} position={[dm.x, 0.022, dm.z]} receiveShadow>
         <planeGeometry args={[dm.w, dm.d]} />
         <meshStandardMaterial map={tex.mat} roughness={0.98} polygonOffset polygonOffsetFactor={-2} />
       </mesh>
