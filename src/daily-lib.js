@@ -20,7 +20,7 @@ export const isDone = t => getStatus(t) === "done";
 const nowISO = () => new Date().toISOString();
 
 // Onde a tarefa "mora" em relação ao dia `today`.
-// today | standby | future | stale | backlog | archive(concluída em outro dia)
+// today | standby | future | backlog | archive(concluída em outro dia)
 export function bucketOf(t, today) {
   const s = getStatus(t);
   if (s === "done") return localDay(t.doneAt) === today ? "today" : "archive";
@@ -29,7 +29,7 @@ export function bucketOf(t, today) {
   if (pd) {
     if (pd === today) return "today";
     if (pd > today) return "future";
-    return ACTIVE.includes(s) ? "today" : "stale";
+    return "today"; // rolagem automática: o que não foi concluído de um dia anterior passa a ser do dia atual
   }
   return ACTIVE.includes(s) ? "today" : "backlog";
 }
@@ -63,6 +63,29 @@ export function needsAttention(tasks, today) {
 
 const upd = (tasks, id, fn) => tasks.map(t => (t.id === id ? fn(t) : t));
 const noFocus = { focusDate: null, focusOrder: null };
+
+// ── Rolagem automática de dias ──
+// Tarefa não concluída (e fora do Stand By) planejada para um dia anterior passa a ser do dia atual.
+// `rolledFrom` guarda o dia original (o mais antigo) para a tela mostrar "veio de dd/mm".
+export const needsRoll = (t, today) => {
+  const s = getStatus(t);
+  return s !== "done" && s !== "standby" && !!t.plannedDate && t.plannedDate < today;
+};
+export function rollOver(tasks, today) {
+  if (!tasks.some(t => needsRoll(t, today))) return tasks;
+  return tasks.map(t => {
+    if (!needsRoll(t, today)) return t;
+    const s = getStatus(t);
+    return {
+      ...t, plannedDate: today, status: s === "todo" ? "today" : s, inbox: false,
+      rolledFrom: t.rolledFrom || t.plannedDate, rolledCount: (t.rolledCount || 0) + 1,
+      ...(t.focusDate && t.focusDate < today ? noFocus : {}),
+    };
+  });
+}
+// Visão de um dia específico
+export const doneOn = (tasks, day) => tasks.filter(t => isDone(t) && localDay(t.doneAt) === day).sort((a, b) => new Date(a.doneAt) - new Date(b.doneAt));
+export const plannedOn = (tasks, day) => tasks.filter(t => !isDone(t) && getStatus(t) !== "standby" && t.plannedDate === day);
 
 // normaliza focusOrder do dia para 1..n
 export function normalizeFocus(tasks, today) {

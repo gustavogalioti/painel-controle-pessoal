@@ -516,6 +516,7 @@ function NowCard({ c, t, next }) {
       </div>
       <div className="dcc-title"><button onClick={() => c.setEditId(t.id)}>{t.text}</button></div>
       {evText(t) && <div className="dcc-li-meta" style={{ marginBottom: 4 }}><Ic d="calendar" size={12} /> {evText(t)}</div>}
+      {t.rolledFrom && t.rolledFrom < c.today && t.plannedDate === c.today && <div className="dcc-li-meta" style={{ marginBottom: 4 }}>↪ veio de {shortDate(t.rolledFrom)}</div>}
       <div className="dcc-next">
         {t.nextAction ? <>Próxima ação: {t.nextAction}</> : <button className="dcc-btn" style={{ padding: "2px 9px" }} onClick={() => c.setEditId(t.id)}>+ Definir próxima ação</button>}
         {steps && <span className="dcc-steps-mini"> · {steps}</span>}
@@ -582,6 +583,7 @@ function ActionRow({ c, t, right, below }) {
   const meta = [
     areaOf(t), t.estimatedMinutes ? L.fmtMin(t.estimatedMinutes) : null, evText(t) ? `🗓 ${evText(t)}` : null,
     t.plannedDate && t.plannedDate > c.today ? `planejada para ${shortDate(t.plannedDate)}` : null,
+    t.rolledFrom && !L.isDone(t) && t.plannedDate === c.today && t.rolledFrom < c.today ? `↪ veio de ${shortDate(t.rolledFrom)}` : null,
   ].filter(Boolean).join(" · ");
   return (
     <div className="dcc-li">
@@ -789,17 +791,78 @@ function Attention({ c }) {
   );
 }
 
+// Navegação entre dias: ontem (o que foi feito), hoje (com a rolagem automática) e dias futuros (o que está planejado).
+function DayNav({ c }) {
+  const day = c.viewDay || c.today;
+  const isToday = day === c.today;
+  const go = n => { const d = L.addDays(day, n); c.setViewDay(d === c.today ? null : d); };
+  const rel = isToday ? "Hoje" : day === L.addDays(c.today, -1) ? "Ontem" : day === L.addDays(c.today, 1) ? "Amanhã" : day < c.today ? "Dia passado" : "Dia futuro";
+  return (
+    <div className="dcc-daynav" role="group" aria-label="Escolher o dia">
+      <button className="dcc-btn" onClick={() => go(-1)} aria-label="Dia anterior">‹</button>
+      <div className="dcc-daynav-title"><b className="cap1">{longDate(day)}</b><span>{rel}</span></div>
+      <button className="dcc-btn" onClick={() => go(1)} aria-label="Próximo dia">›</button>
+      <input type="date" value={day} onChange={e => { const v = e.target.value; if (v) c.setViewDay(v === c.today ? null : v); }} aria-label="Ir para o dia" />
+      {!isToday && <button className="dcc-btn dcc-btn-primary" onClick={() => c.setViewDay(null)}>Voltar para hoje</button>}
+    </div>
+  );
+}
+
+// Outro dia que não hoje: concluídas no dia, planejadas (futuro) e compromissos.
+function OtherDay({ c, day }) {
+  const past = day < c.today;
+  const done = L.doneOn(c.tasks, day);
+  const planned = L.plannedOn(c.tasks, day);
+  const evs = (Array.isArray(c.events) ? c.events : []).filter(e => e.date === day).sort((a, b) => (a.time || "99").localeCompare(b.time || "99"));
+  const rev = c.reviews[day];
+  const empty = !done.length && !planned.length && !evs.length && !rev;
+  return (
+    <div className="dcc-other">
+      <section className="dcc-card">
+        <div className="dcc-sec-head"><h2>{past ? "O que foi feito" : "Planejado para o dia"}</h2>
+          <span className="dcc-pill dcc-pill-neutral">{past ? done.length : planned.length} {(past ? done.length : planned.length) === 1 ? "tarefa" : "tarefas"}</span></div>
+        {past && <div className="dcc-sub">O que ficou pendente deste dia passou automaticamente para o dia seguinte.</div>}
+        {empty && <Empty title={past ? "Nada registrado neste dia." : "Nada planejado para este dia."}>{past ? "Não houve tarefas concluídas nem compromissos." : "Use “Adiar” numa tarefa para planejá-la para este dia."}</Empty>}
+        {done.length > 0 && <div className="dcc-list">{done.map(t => (
+          <ActionRow key={t.id} c={c} t={t} right={<span className="dcc-sub">✓ às {hhmm(t.doneAt)}</span>} />
+        ))}</div>}
+        {planned.length > 0 && <div className="dcc-list">{planned.map(t => (
+          <ActionRow key={t.id} c={c} t={t} right={<>
+            <button className="dcc-btn" onClick={() => c.act.plan(t.id)}>Trazer para hoje</button>
+            <button className="dcc-ico" title="Concluir" aria-label={`Concluir: ${t.text}`} onClick={() => c.act.complete(t.id)}><Ic d="check" size={16} /></button>
+          </>} />
+        ))}</div>}
+      </section>
+      {(evs.length > 0 || rev) && (
+        <section className="dcc-card">
+          {evs.length > 0 && <><div className="dcc-sec-head"><h2>Compromissos</h2><span className="dcc-pill dcc-pill-neutral">{evs.length}</span></div>
+            <div className="dcc-list">{evs.map(e => (
+              <div className="dcc-li" key={e.id}><span className="dcc-li-ico"><Ic d="calendar" size={18} /></span>
+                <div className="dcc-li-main"><div className="dcc-li-title">{e.time ? `${e.time} · ` : ""}{e.title}</div>{e.local && <div className="dcc-li-meta">📍 {e.local}</div>}</div></div>
+            ))}</div></>}
+          {rev && (rev.worked || rev.firstTomorrow) && <div className="dcc-note" style={{ marginTop: 12 }}>
+            {rev.worked && <div><b>O que funcionou:</b> {rev.worked}</div>}{rev.firstTomorrow && <div><b>Primeiro passo seguinte:</b> {rev.firstTomorrow}</div>}</div>}
+        </section>
+      )}
+    </div>
+  );
+}
+
 function DayView({ c }) {
   const attn = L.needsAttention(c.tasks, c.today).length > 0;
-  // Desktop: [resumo + adicionar tarefa | em andamento] / [de agora | de hoje] / [atenção]. Mobile: empilha nessa ordem.
+  if (c.viewDay && c.viewDay !== c.today) return <><DayNav c={c} /><OtherDay c={c} day={c.viewDay} /></>;
+  // Desktop: [resumo + adicionar tarefa | de agora] / [de hoje] / [atenção]. Mobile: empilha nessa ordem.
+  // (Em andamento fica só na aba própria.)
   return (
+    <>
+    <DayNav c={c} />
     <div className="dcc-day">
       <div className="dcc-area" style={{ gridArea: "hero" }}><Hero c={c} /></div>
-      <div className="dcc-area" style={{ gridArea: "doing" }}><DoingBox c={c} /></div>
       <div className="dcc-area" style={{ gridArea: "focus" }}><NowSection c={c} /></div>
       <div className="dcc-area" style={{ gridArea: "next" }}><TodayBox c={c} /></div>
       {attn && <div className="dcc-area" style={{ gridArea: "attn" }}><Attention c={c} /></div>}
     </div>
+    </>
   );
 }
 
@@ -1752,6 +1815,7 @@ function DailyCenterInner({ tasks, setTasks, board, synced, sync, ui }) {
   const { useKV } = ui;
   const [view, setView] = useState("day");
   const [today, setToday] = useState(() => L.dateStr());
+  const [viewDay, setViewDay] = useState(null); // null = hoje
   const [reviews, setReviews] = useKV("daily_reviews_v1", {});
   const [focusLog, setFocusLog] = useKV("focus_log_v1", []);
   const [events] = useKV("events_v1", []);
@@ -1775,6 +1839,11 @@ function DailyCenterInner({ tasks, setTasks, board, synced, sync, ui }) {
     return () => clearInterval(id);
   }, []);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
+  // Rolagem automática: o que não foi concluído de um dia anterior passa a ser do dia atual (só depois de carregar da nuvem).
+  useEffect(() => {
+    if (!synced && tasks.length === 0) return;
+    if (tasks.some(t => L.needsRoll(t, today))) setTasks(prev => L.rollOver(prev, today));
+  }, [today, synced, tasks]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mutate = fn => setTasks(prev => fn(prev));
   // Ao iniciar uma tarefa De agora, a fila do Modo Foco são as demais tarefas De agora; de outros lugares, só ela mesma.
@@ -1867,7 +1936,7 @@ function DailyCenterInner({ tasks, setTasks, board, synced, sync, ui }) {
   const prevNote = prevKey ? reviews[prevKey].firstTomorrow : "";
 
   const c = {
-    tasks, today, summary, counts, nowTasks, allTags, agenda, prevNote, timer, timerRef, setTimer, reviews: reviews || {}, focusLog: Array.isArray(focusLog) ? focusLog : [],
+    tasks, today, viewDay, setViewDay, events, summary, counts, nowTasks, allTags, agenda, prevNote, timer, timerRef, setTimer, reviews: reviews || {}, focusLog: Array.isArray(focusLog) ? focusLog : [],
     synced, sort, setSort, act, mutate, flash, saveReview, logFocus,
     useKV, setEditId, setCardId, setRitual, setPicker, setFocusOn: openFocus, setView,
     patch: (id, p) => mutate(prev => L.patchTask(prev, id, p)),

@@ -1718,6 +1718,39 @@ const DIARY_TYPES = [
   { id:"nota_tecnica",  icon:"💻", label:"Nota técnica" },
 ];
 
+// Conteúdo de um dia no livro: registros, o que foi concluído/agendado e campo para escrever naquele dia.
+function DiaryDayBody({ ds, isToday, items, done, evs, onAdd, onEdit, onDelete, onPin, openWrite }) {
+  const [open, setOpen] = useState(!!openWrite);
+  const [txt, setTxt] = useState("");
+  const [mood, setMood] = useState("🙂");
+  const save = () => { if (!txt.trim()) return; onAdd(ds, txt, mood); setTxt(""); if (!openWrite) setOpen(false); };
+  return (
+    <>
+      {items.map(e=><DiaryEntryRow key={e.id} e={e} isToday={isToday} onEdit={onEdit} onDelete={onDelete} onPin={onPin}/>)}
+      {done.map(t=><div key={"t"+t.id} className="wbook-done">✓ {t.text}</div>)}
+      {evs.map(e=><div key={"e"+e.id} className="wbook-done">📅 {e.time?`${e.time} · `:""}{e.title}</div>)}
+      {open ? (
+        <div className="wbook-write">
+          <div style={{display:"flex",gap:4,flexWrap:"wrap",marginBottom:6}}>
+            {DIARY_MOODS.map(m=>(
+              <button key={m} onClick={()=>setMood(m)} style={{fontSize:15,background:mood===m?"var(--bg-input)":"none",border:mood===m?"1px solid var(--accent)":"1px solid transparent",borderRadius:8,padding:"1px 5px",cursor:"pointer"}}>{m}</button>
+            ))}
+          </div>
+          <textarea value={txt} onChange={e=>setTxt(e.target.value)} rows={3} placeholder="Escreva neste dia..." autoFocus={!openWrite}
+            style={{...inp,fontSize:13,resize:"vertical",marginBottom:6}} onKeyDown={e=>{ if (e.ctrlKey&&e.key==="Enter") save(); }}/>
+          <div style={{display:"flex",gap:8}}>
+            <button onClick={save} style={{...btn("var(--accent)"),padding:"5px 16px",fontSize:12}}>Salvar</button>
+            {!openWrite && <button onClick={()=>{setOpen(false);setTxt("");}} style={{background:"none",border:"none",color:"var(--text-3)",fontSize:12,cursor:"pointer"}}>Cancelar</button>}
+          </div>
+        </div>
+      ) : (
+        <button className="wbook-add" onClick={()=>setOpen(true)}>+ escrever</button>
+      )}
+      {items.length===0 && done.length===0 && evs.length===0 && !open && <div className="wbook-lines" aria-hidden="true"/>}
+    </>
+  );
+}
+
 function DiaryEntryRow({ e, isToday, onEdit, onDelete, onPin }) {
   const [expanded, setExpanded] = useState(false);
   const [revealed, setRevealed] = useState(false);
@@ -2105,6 +2138,12 @@ function DiaryPage() {
   const [showResumo, setShowResumo] = useState(false);
 
   const todayStr = toDateStr(new Date());
+  const [dLayout, setDLayout] = useState(()=>readLayout("diary_layout","semana",["semana","dia","lista"]));
+  const chooseDLayout = v => { setDLayout(v); saveLayout("diary_layout", v); };
+  const [dWeek, setDWeek] = useState(()=>mondayOf(todayStr));
+  const [dDay, setDDay] = useState(todayStr);
+  const [tasksAll] = useKV("tasks_v1", []);
+  const [eventsAll] = useKV("events_v1", []);
 
   const add = () => {
     if (!text.trim()) return;
@@ -2113,6 +2152,13 @@ function DiaryPage() {
     setEntries(prev => [e, ...prev]);
     pushJarbasRecadoFromMention(text, { pagina:"diary", itemId:e.id });
     setText(""); setTag(""); setType(""); setShowTagInput(false); setShowTypePicker(false);
+  };
+  const addAt = (ds, txt, md) => {
+    if (!txt.trim()) return;
+    const iso = ds===todayStr ? nowISO() : new Date(`${ds}T${new Date().toTimeString().slice(0,5)}:00`).toISOString();
+    const e = { id:Date.now(), text:txt.trim(), mood:md, date:iso };
+    setEntries(prev => [e, ...prev]);
+    pushJarbasRecadoFromMention(txt, { pagina:"diary", itemId:e.id });
   };
   const editEntry = (id, newText) => setEntries(prev => prev.map(e=>e.id===id?{...e,text:newText}:e));
   const delEntry = (id) => setEntries(prev => prev.filter(e=>e.id!==id));
@@ -2165,6 +2211,79 @@ function DiaryPage() {
   const selectPeriod = (id) => { setCalendarDate(null); setPeriod(id); };
   const calCells = buildMonthGrid(calYear, calMonth);
 
+  // ── Livro aberto (semana) e visão de um dia ──
+  if (dLayout!=="lista") {
+    const byDay = {};
+    entries.forEach(e=>{ const k=toDateStr(new Date(e.date)); (byDay[k]=byDay[k]||[]).push(e); });
+    Object.values(byDay).forEach(l=>l.sort((a,b)=>new Date(a.date)-new Date(b.date)));
+    const doneOn = ds => (Array.isArray(tasksAll)?tasksAll:[]).filter(t=>(t.status==="done"||t.done) && t.doneAt && toDateStr(new Date(t.doneAt))===ds);
+    const evOn = ds => (Array.isArray(eventsAll)?eventsAll:[]).filter(e=>e.date===ds).sort((a,b)=>(a.time||"99").localeCompare(b.time||"99"));
+    const sw = <LayoutSwitch value={dLayout} onChange={chooseDLayout} options={[["semana","Semana"],["dia","Dia"],["lista","Lista"]]}/>;
+    const dayLabel = new Date(dDay+"T12:00").toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+    const wdI = (new Date(dDay+"T12:00").getDay()+6)%7;
+    return (
+      <div>
+        <div style={{display:"flex",flexWrap:"wrap",justifyContent:"space-between",alignItems:"flex-end",gap:16,marginBottom:16}}>
+          <div>
+            <div style={{fontSize:26,fontWeight:800,color:"var(--text-1)"}}>Diário</div>
+            <div className="cap1" style={{fontSize:13,color:"var(--text-3)",textTransform:"none",marginTop:2}}>
+              {now.toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}
+            </div>
+          </div>
+          <div style={{display:"flex",gap:20,alignItems:"center"}}>
+            <div style={{textAlign:"center"}}><div style={{fontSize:20,fontWeight:800,color:"var(--text-1)"}}>{entries.length}</div><div style={{fontSize:10,color:"var(--text-3)"}}>registros</div></div>
+            <div style={{textAlign:"center"}}><div style={{fontSize:20,fontWeight:800,color:"var(--accent)"}}>{hojeCount}</div><div style={{fontSize:10,color:"var(--text-3)"}}>hoje</div></div>
+            <div style={{textAlign:"center"}}><div style={{fontSize:20,fontWeight:800,color:"var(--green)"}}>{streak}</div><div style={{fontSize:10,color:"var(--text-3)"}}>dias seguidos</div></div>
+            <span style={{fontSize:9,color:synced?"var(--green)":"var(--text-3)"}}>{synced?"☁ sync":"syncing..."}</span>
+          </div>
+        </div>
+
+        {dLayout==="semana" && (
+          <WeekBook weekStart={dWeek} onWeek={setDWeek} extra={sw} renderDay={(ds)=>(
+            <DiaryDayBody ds={ds} isToday={ds===todayStr} items={byDay[ds]||[]} done={doneOn(ds)} evs={evOn(ds)}
+              onAdd={addAt} onEdit={editEntry} onDelete={delEntry} onPin={pinEntry}/>
+          )}/>
+        )}
+
+        {dLayout==="dia" && (
+          <div>
+            <div className="wbook-bar">
+              <button className="wbook-nav" aria-label="Dia anterior" onClick={()=>setDDay(dstrAdd(dDay,-1))}><Icon path={I.back} size={14}/></button>
+              <div className="wbook-title"><b className="cap1" style={{textTransform:"none"}}>{dayLabel}</b><span>{dDay===todayStr?"Hoje":dDay<todayStr?"Dia passado":"Dia futuro"} · semana {String(isoWeekNum(dDay)).padStart(2,"0")}</span></div>
+              <button className="wbook-nav" aria-label="Próximo dia" onClick={()=>setDDay(dstrAdd(dDay,1))}><Icon path={I.next} size={14}/></button>
+              <button className="wbook-today" onClick={()=>setDDay(todayStr)}>Hoje</button>
+              <input type="date" aria-label="Ir para o dia" value={dDay} onChange={e=>{ if (e.target.value) setDDay(e.target.value); }}/>
+              {sw}
+            </div>
+            <div className="wbook">
+              <div className="wbook-page">
+                <div className="wbook-day today" style={{borderTop:"none",minHeight:320}}>
+                  <div className="wbook-dh"><span className="wbook-dn">{dDay.slice(8)}</span><span className="wbook-dw">{WD_LONG[wdI]} · registros</span></div>
+                  <DiaryDayBody ds={dDay} isToday={dDay===todayStr} items={byDay[dDay]||[]} done={[]} evs={[]} openWrite
+                    onAdd={addAt} onEdit={editEntry} onDelete={delEntry} onPin={pinEntry}/>
+                </div>
+              </div>
+              <div className="wbook-page">
+                <div className="wbook-day" style={{borderTop:"none",minHeight:320}}>
+                  <div className="wbook-dh"><span className="wbook-dw">O que fiz neste dia</span></div>
+                  {doneOn(dDay).length===0 && evOn(dDay).length===0 && <div className="wbook-empty">Nenhuma tarefa concluída nem compromisso neste dia.</div>}
+                  {doneOn(dDay).map(t=><div key={t.id} className="wbook-done">✓ {t.text}</div>)}
+                  {evOn(dDay).map(e=><div key={e.id} className="wbook-done">📅 {e.time?`${e.time} · `:""}{e.title}</div>)}
+                  <div className="wbook-lines" aria-hidden="true"/>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="diary-below">
+          <DiaryNotesPanel/>
+          <DiaryRemindersPanel/>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="diary-split">
     <div className="diary-col-left">
@@ -2182,6 +2301,8 @@ function DiaryPage() {
           <div style={{textAlign:"center"}}><div style={{fontSize:20,fontWeight:800,color:"var(--green)"}}>{streak}</div><div style={{fontSize:10,color:"var(--text-3)"}}>dias seguidos</div></div>
         </div>
       </div>
+
+      <div style={{marginBottom:12}}><LayoutSwitch value={dLayout} onChange={chooseDLayout} options={[["semana","Semana"],["dia","Dia"],["lista","Lista"]]}/></div>
 
       {/* Period + search + calendar toggle */}
       <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:12,alignItems:"center"}}>
@@ -5605,6 +5726,98 @@ function buildMonthGrid(year, month) {
   return cells;
 }
 
+// ── Visões "planner": livro aberto (semana), mês amplo e alternador de visões ─────────────
+const WD_SHORT = ["Seg","Ter","Qua","Qui","Sex","Sáb","Dom"];
+const WD_LONG = ["segunda","terça","quarta","quinta","sexta","sábado","domingo"];
+const dstrAdd = (ds,n) => { const d=new Date(ds+"T12:00:00"); d.setDate(d.getDate()+n); return toDateStr(d); };
+const mondayOf = ds => { const d=new Date(ds+"T12:00:00"); d.setDate(d.getDate()-((d.getDay()+6)%7)); return toDateStr(d); };
+const isoWeekNum = ds => { const d=new Date(ds+"T12:00:00"); d.setDate(d.getDate()+3-((d.getDay()+6)%7)); const w1=new Date(d.getFullYear(),0,4); return 1+Math.round(((d-w1)/86400000-3+((w1.getDay()+6)%7))/7); };
+const monthShort = d => d.toLocaleDateString("pt-BR",{month:"short"}).replace(".","");
+const weekRangeLabel = ws => { const a=new Date(ws+"T12:00:00"), b=new Date(dstrAdd(ws,6)+"T12:00:00");
+  return a.getMonth()===b.getMonth() ? `${a.getDate()}–${b.getDate()} ${monthShort(b)}` : `${a.getDate()} ${monthShort(a)} – ${b.getDate()} ${monthShort(b)}`; };
+function monthGridMon(year, month) { // semana começando na segunda, como no planner
+  const lead=(new Date(year,month,1).getDay()+6)%7, days=new Date(year,month+1,0).getDate(), total=Math.ceil((lead+days)/7)*7, cells=[];
+  for (let i=0;i<total;i++) { const d=new Date(year,month,1-lead+i); cells.push({ date:d, inMonth:d.getMonth()===month }); }
+  return cells;
+}
+const readLayout = (key, def, allowed) => { try { const v=localStorage.getItem(key); return allowed.includes(v)?v:def; } catch { return def; } };
+const saveLayout = (key, v) => { try { localStorage.setItem(key, v); } catch {} };
+
+function LayoutSwitch({ value, onChange, options }) {
+  return (
+    <div className="lsw" role="tablist">
+      {options.map(([k,l])=><button key={k} role="tab" aria-selected={value===k} className={value===k?"on":""} onClick={()=>onChange(k)}>{l}</button>)}
+    </div>
+  );
+}
+
+// Livro aberto de uma semana: página esquerda = seg/ter/qua; página direita = qui/sex + sáb|dom lado a lado.
+function WeekBook({ weekStart, onWeek, renderDay, extra }) {
+  const todayStr = toDateStr(new Date());
+  const days = Array.from({length:7},(_,i)=>dstrAdd(weekStart,i));
+  const year = new Date(dstrAdd(weekStart,3)+"T12:00:00").getFullYear();
+  const day = (ds,i) => (
+    <div key={ds} className={`wbook-day${ds===todayStr?" today":""}${i>=5?" wk":""}`}>
+      <div className="wbook-dh"><span className="wbook-dn">{ds.slice(8)}</span><span className="wbook-dw">{WD_LONG[i]}{ds===todayStr?" · hoje":""}</span></div>
+      {renderDay(ds,i)}
+    </div>
+  );
+  return (
+    <div>
+      <div className="wbook-bar">
+        <button className="wbook-nav" aria-label="Semana anterior" onClick={()=>onWeek(dstrAdd(weekStart,-7))}><Icon path={I.back} size={14}/></button>
+        <div className="wbook-title"><b>Semana {String(isoWeekNum(weekStart)).padStart(2,"0")}</b><span>{weekRangeLabel(weekStart)} · {year}</span></div>
+        <button className="wbook-nav" aria-label="Próxima semana" onClick={()=>onWeek(dstrAdd(weekStart,7))}><Icon path={I.next} size={14}/></button>
+        <button className="wbook-today" onClick={()=>onWeek(mondayOf(todayStr))}>Esta semana</button>
+        <input type="date" aria-label="Ir para a semana de" value={weekStart} onChange={e=>{ if (e.target.value) onWeek(mondayOf(e.target.value)); }}/>
+        {extra}
+      </div>
+      <div className="wbook">
+        <div className="wbook-page">{days.slice(0,3).map((d,i)=>day(d,i))}</div>
+        <div className="wbook-page">
+          {days.slice(3,5).map((d,i)=>day(d,i+3))}
+          <div className="wbook-pair">{days.slice(5).map((d,i)=>day(d,i+5))}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Mês amplo: células grandes com os compromissos dentro (no celular vira pontinhos + lista do dia selecionado).
+function AgendaMonthBig({ cells, eventsByDate, catColors, todayStr, selectedDate, onSelect, onNew, onOpen, monthLabel, onPrev, onNext, onToday }) {
+  const colorOf = e => catColors[e.cat] || "var(--accent)";
+  const MAX = 3;
+  return (
+    <div>
+      <div className="wbook-bar">
+        <button className="wbook-nav" aria-label="Mês anterior" onClick={onPrev}><Icon path={I.back} size={14}/></button>
+        <div className="wbook-title"><b className="cap1" style={{textTransform:"none"}}>{monthLabel}</b><span>duplo clique num dia cria um compromisso</span></div>
+        <button className="wbook-nav" aria-label="Próximo mês" onClick={onNext}><Icon path={I.next} size={14}/></button>
+        <button className="wbook-today" onClick={onToday}>Hoje</button>
+      </div>
+      <div className="amonth">
+        {WD_SHORT.map(d=><div key={d} className="amonth-h">{d}</div>)}
+        {cells.map((c,i)=>{
+          const ds = toDateStr(c.date), list = eventsByDate[ds]||[], wk = c.date.getDay()===0||c.date.getDay()===6;
+          return (
+            <div key={i} className={`amonth-c${c.inMonth?"":" out"}${wk?" wk":""}${ds===todayStr?" today":""}${ds===selectedDate?" sel":""}`}
+              onClick={()=>onSelect(ds)} onDoubleClick={()=>onNew(ds)}>
+              <div className="amonth-n"><span>{c.date.getDate()}</span></div>
+              {list.slice(0,MAX).map(e=>(
+                <div key={e.id} className="amonth-e" style={{"--ec":colorOf(e)}} title={`${e.time?e.time+" · ":""}${e.title}`} onClick={ev=>{ev.stopPropagation(); onOpen(e.id);}}>
+                  {e.time && <b>{e.time}</b>} {e.title}
+                </div>
+              ))}
+              {list.length>MAX && <div className="amonth-more">+{list.length-MAX} mais</div>}
+              {list.length>0 && <div className="amonth-dots">{list.slice(0,4).map(e=><i key={e.id} style={{background:colorOf(e)}}/>)}</div>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function toGoogleEvent(form) {
   if (form.time) {
     const start = new Date(`${form.date}T${form.time}:00`);
@@ -5716,6 +5929,9 @@ function AgendaPage() {
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [dayFilter, setDayFilter] = useState(null);
   const [showPast, setShowPast] = useState(false);
+  const [agLayout, setAgLayout] = useState(()=>readLayout("agenda_layout","mes",["mes","semana","lista"]));
+  const chooseAgLayout = v => { setAgLayout(v); saveLayout("agenda_layout", v); };
+  const [agWeek, setAgWeek] = useState(()=>mondayOf(todayStr));
 
   const [googleConnected, setGoogleConnected] = useState(null); // null=loading
   const [googleEvents, setGoogleEvents] = useState([]);
@@ -5936,6 +6152,7 @@ function AgendaPage() {
   };
 
   const cells = buildMonthGrid(viewYear, viewMonth);
+  const cellsMon = monthGridMon(viewYear, viewMonth);
   const monthLabel = new Date(viewYear,viewMonth,1).toLocaleDateString("pt-BR",{month:"long",year:"numeric"});
 
   const prevMonth = () => { if(viewMonth===0){setViewMonth(11);setViewYear(y=>y-1);} else setViewMonth(m=>m-1); };
@@ -6013,11 +6230,51 @@ function AgendaPage() {
             </button>
           )}
         </div>
-        <button onClick={()=>openNew()} style={{...btn(),display:"flex",alignItems:"center",gap:6}}>
-          <Icon path={I.plus} size={14}/> Novo Compromisso
-        </button>
+        <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+          <LayoutSwitch value={agLayout} onChange={chooseAgLayout} options={[["mes","Mês"],["semana","Semana"],["lista","Lista"]]}/>
+          <button onClick={()=>openNew()} style={{...btn(),display:"flex",alignItems:"center",gap:6}}>
+            <Icon path={I.plus} size={14}/> Novo Compromisso
+          </button>
+        </div>
       </div>
 
+      {agLayout==="mes" && (
+        <>
+          <AgendaMonthBig cells={cellsMon} eventsByDate={eventsByDate} catColors={catColors} todayStr={todayStr} selectedDate={selectedDate}
+            onSelect={setSelectedDate} onNew={openNew} onOpen={setDetailId} monthLabel={monthLabel} onPrev={prevMonth} onNext={nextMonth} onToday={goToday}/>
+          <div style={{marginTop:18}}>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10,gap:10,flexWrap:"wrap"}}>
+              <div className="cap1" style={{fontSize:13,color:"var(--accent)",fontWeight:800,textTransform:"none"}}>
+                {new Date(selectedDate+"T12:00").toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long"})}{selectedDate===todayStr?" · Hoje":""}
+              </div>
+              <button onClick={()=>openNew(selectedDate)} style={{...btn(),padding:"6px 14px",fontSize:12}}>+ Neste dia</button>
+            </div>
+            {(eventsByDate[selectedDate]||[]).length===0 && <Empty text="Nenhum compromisso neste dia."/>}
+            {(eventsByDate[selectedDate]||[]).map(e=><AgendaEventCard key={e.id} e={e} onClick={()=>setDetailId(e.id)}/>)}
+          </div>
+        </>
+      )}
+
+      {agLayout==="semana" && (
+        <WeekBook weekStart={agWeek} onWeek={setAgWeek} renderDay={(ds)=>{
+          const list = eventsByDate[ds]||[];
+          return (
+            <>
+              {list.map(e=>(
+                <div key={e.id} className="wbook-ev" style={{"--ec":catColors[e.cat]||"var(--accent)"}} onClick={()=>setDetailId(e.id)}>
+                  <div><b>{e.time||"Dia todo"}</b> {e.title}</div>
+                  {e.local && <div className="wbook-ev-s">📍 {e.local}</div>}
+                  {e.notes && <div className="wbook-ev-s wbook-ev-n">{e.notes}</div>}
+                </div>
+              ))}
+              <button className="wbook-add" onClick={()=>openNew(ds)}>+ compromisso</button>
+              {list.length===0 && <div className="wbook-lines" aria-hidden="true"/>}
+            </>
+          );
+        }}/>
+      )}
+
+      {agLayout==="lista" && (
       <div className="agenda-layout">
         <div className="agenda-calendar">
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
@@ -6109,6 +6366,7 @@ function AgendaPage() {
           )}
         </div>
       </div>
+      )}
 
       {modal&&(
         <Modal title={editId?"Editar Compromisso":"Novo Compromisso"} onClose={()=>{setModal(false);setEditId(null);}}>

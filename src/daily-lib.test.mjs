@@ -9,7 +9,7 @@ const mk = (id, o = {}) => ({ id, text: "t" + id, status: "todo", done: false, d
 assert.equal(L.bucketOf(mk(1, { status: "today" }), T), "today");
 assert.equal(L.bucketOf(mk(2), T), "backlog");
 assert.equal(L.bucketOf(mk(3, { plannedDate: TM }), T), "future");
-assert.equal(L.bucketOf(mk(4, { plannedDate: YD }), T), "stale");
+assert.equal(L.bucketOf(mk(4, { plannedDate: YD }), T), "today", "pendência de dia anterior rola para hoje");
 assert.equal(L.bucketOf(mk(5, { status: "standby" }), T), "standby");
 assert.equal(L.bucketOf(mk(6, { inbox: true }), T), "backlog", "sem aba Caixa de Entrada: vale como pendente");
 assert.equal(L.bucketOf(mk(6, { inbox: true, status: "today" }), T), "today"); // triada por fora (Kanban/Pedro)
@@ -232,3 +232,21 @@ assert.equal(L.fmtMin(10), "10 min"); assert.equal(L.fmtMin(90), "1h30"); assert
 assert.equal(L.addDays("2026-10-31", 1), "2026-11-01"); // virada de mês com data fixa (função pura)
 assert.equal(L.timerElapsedMs({ accumMs: 1000, running: true, startedAt: 5000 }, 8000), 4000);
 console.log("daily-lib OK");
+
+// rolagem automática de dias
+{
+  const base = [mk(1, { status: "today", plannedDate: YD }), mk(2, { status: "todo", plannedDate: IN5 }), mk(3, { status: "todo", plannedDate: YD }),
+    mk(4, { status: "done", doneAt: at(YD), plannedDate: YD }), mk(5, { status: "standby", plannedDate: YD }), mk(6, { status: "doing", plannedDate: L.addDays(T, -3) }), mk(7)];
+  const r = L.rollOver(base, T);
+  assert.equal(r[0].plannedDate, T); assert.equal(r[0].rolledFrom, YD); assert.equal(r[0].status, "today");
+  assert.equal(r[1].plannedDate, IN5, "futuro não mexe");
+  assert.equal(r[2].status, "today", "pendente planejada p/ ontem vira De hoje"); assert.equal(r[2].plannedDate, T);
+  assert.equal(r[3], base[3], "concluída não rola"); assert.equal(r[4], base[4], "stand by não rola"); assert.equal(r[6], base[6], "sem data não rola");
+  assert.equal(r[5].status, "doing"); assert.equal(r[5].rolledFrom, L.addDays(T, -3));
+  assert.equal(L.rollOver(r, T), r, "idempotente (mesma referência)");
+  const r2 = L.rollOver(r, L.addDays(T, 1));
+  assert.equal(r2[0].rolledFrom, YD, "mantém o dia de origem"); assert.equal(r2[0].rolledCount, 2);
+  assert.deepEqual(L.doneOn(base, YD).map(t => t.id), [4]);
+  assert.deepEqual(L.plannedOn(base, IN5).map(t => t.id), [2]);
+}
+console.log("daily-lib: rolagem ok");
