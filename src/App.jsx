@@ -4,6 +4,8 @@ import DailyCenter from "./DailyCenter.jsx";
 import { PEDRO_ATIVO } from "./pedro-standby.js";
 import { temMencaoJarbas, montarRecadoDeMencao } from "./jarbas-mention-lib.js";
 import { mergeValues } from "./kv-merge-lib.js";
+import { parseWhen, fmtWhen, reminderGroup, snooze as snoozeWhen, isReminderPhrase, dueOf } from "./quick-lib.js";
+import { newTask as newDailyTask } from "./daily-lib.js";
 import { EQ_NODES_KEY, EQ_CHAT_KEY, EQ_FLUXOS_KEY, EQ_FILE_PREFIX, EQ_CHAT_CAP, EQ_AGENTS, eqAgentFromName, eqWithFixed, eqFluxosView, eqNewId, EQ_SECTIONS, eqPresenca } from "./equipe-lib.js";
 import EscritorioLive, { eqEstadoInfo } from "./EscritorioLive.jsx";
 import Escritorio3D from "./Escritorio3D.jsx";
@@ -1922,188 +1924,243 @@ function DiaryResumoModal({ entries, onClose }) {
   );
 }
 
-// ─── ANOTAÇÕES / RASCUNHOS — bloco de notas com formatação, ao lado do Diário ──
-function DiaryNotesPanel() {
-  const [notes, setNotes, synced] = useKV("diario_notas_v1", { html: "" });
-  const editorRef = useRef(null);
-  const saveTimer = useRef(null);
-  const loadedRef = useRef(false);
+// ─── ANOTAÇÕES — várias notas com título, busca e fixar (ao lado do Diário) ────
+const noteText = html => { const d = document.createElement("div"); d.innerHTML = (html || "").replace(/<br\s*\/?>|<\/(?:div|p|li|h\d)>/gi, " "); return (d.textContent || "").replace(/\s+/g, " ").trim(); };
+const escHtml = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+const dockToolBtn = { background:"var(--bg-input)", border:"1px solid var(--border)", borderRadius:8, width:32, height:28,
+  display:"flex", alignItems:"center", justifyContent:"center", cursor:"pointer", color:"var(--text-2)", fontSize:13, padding:0 };
 
-  useEffect(() => {
-    if (!loadedRef.current && editorRef.current) {
-      editorRef.current.innerHTML = notes.html || "";
-      loadedRef.current = true;
-    }
-  }, [notes.html]);
-
-  const scheduleSave = () => {
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      const html = editorRef.current ? editorRef.current.innerHTML : "";
-      setNotes({ html, updatedAt: nowISO() });
-    }, 700);
+function NoteEditor({ note, onChange, onBack }) {
+  const edRef = useRef(null);
+  const timer = useRef(null);
+  const dirty = useRef(false);
+  const [title, setTitle] = useState(note.title || "");
+  const titleRef = useRef(title); titleRef.current = title;
+  useEffect(() => { if (edRef.current) edRef.current.innerHTML = note.html || ""; }, [note.id]); // eslint-disable-line
+  const flush = () => {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    if (!dirty.current) return;
+    dirty.current = false;
+    onChange({ title: titleRef.current, html: edRef.current ? edRef.current.innerHTML : "" });
   };
-
-  const exec = (cmd, val=null) => {
-    editorRef.current?.focus();
-    try { document.execCommand(cmd, false, val); } catch {}
-    scheduleSave();
-  };
-
-  const toggleHighlight = () => {
-    editorRef.current?.focus();
-    try { document.execCommand("hiliteColor", false, "#fde68a"); }
-    catch { try { document.execCommand("backColor", false, "#fde68a"); } catch {} }
-    scheduleSave();
-  };
-
-  const toolBtn = { background:"var(--bg-input)", border:"1px solid var(--border)", borderRadius:8, width:32, height:28,
-    display:"flex", alignItems:"center", justifyContent:"center", cursor:"pointer", color:"var(--text-2)", fontSize:13, padding:0 };
-
+  const flushRef = useRef(flush); flushRef.current = flush;
+  const schedule = () => { dirty.current = true; if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => flushRef.current(), 600); };
+  useEffect(() => () => flushRef.current(), []);
+  const exec = (cmd, val=null) => { edRef.current?.focus(); try { document.execCommand(cmd, false, val); } catch {} schedule(); };
+  const highlight = () => { edRef.current?.focus(); try { document.execCommand("hiliteColor", false, "#fde68a"); } catch { try { document.execCommand("backColor", false, "#fde68a"); } catch {} } schedule(); };
   return (
-    <div style={{background:"var(--bg-card)",border:"1px solid var(--border)",borderRadius:16,padding:14,position:"sticky",top:16}}>
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
-        <div style={{fontSize:14,fontWeight:800,color:"var(--text-1)"}}>Anotações / Rascunhos</div>
-        <span style={{fontSize:9,color:synced?"var(--green)":"var(--text-3)"}}>{synced?"☁ sync":"syncing..."}</span>
-      </div>
-      <div style={{fontSize:11,color:"var(--text-3)",marginBottom:10,lineHeight:1.4}}>
-        Espaço livre para finanças, contas, acontecimentos e lembretes — fica sempre visível aqui, ao lado do Diário.
+    <div>
+      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8}}>
+        <button onClick={()=>{ flush(); onBack(); }} style={{background:"none",border:"none",color:"var(--accent)",fontSize:12.5,fontWeight:700,cursor:"pointer",padding:0}}>← Notas</button>
+        <input value={title} onChange={e=>{ setTitle(e.target.value); schedule(); }} placeholder="Título da nota"
+          style={{...inp,flex:1,fontSize:13,fontWeight:700,padding:"6px 10px"}}/>
       </div>
       <div style={{display:"flex",gap:6,marginBottom:8,flexWrap:"wrap"}}>
-        <button onClick={()=>exec("bold")} title="Negrito" style={{...toolBtn,fontWeight:800}}>B</button>
-        <button onClick={()=>exec("underline")} title="Sublinhado" style={{...toolBtn,textDecoration:"underline"}}>S</button>
-        <button onClick={toggleHighlight} title="Grifar">
-          <span style={{...toolBtn,display:"inline-flex"}}><span style={{background:"#fde68a",color:"#000",padding:"0 4px",borderRadius:3,fontSize:11}}>abc</span></span>
-        </button>
-        <button onClick={()=>exec("insertUnorderedList")} title="Lista" style={toolBtn}><Icon path={I.list} size={13}/></button>
+        <button onClick={()=>exec("bold")} title="Negrito" style={{...dockToolBtn,fontWeight:800}}>B</button>
+        <button onClick={()=>exec("underline")} title="Sublinhado" style={{...dockToolBtn,textDecoration:"underline"}}>S</button>
+        <button onClick={highlight} title="Grifar" style={{...dockToolBtn,width:"auto",padding:"0 6px"}}><span style={{background:"#fde68a",color:"#000",padding:"0 4px",borderRadius:3,fontSize:11}}>abc</span></button>
+        <button onClick={()=>exec("insertUnorderedList")} title="Lista" style={dockToolBtn}><Icon path={I.list} size={13}/></button>
       </div>
-      <div ref={editorRef} contentEditable suppressContentEditableWarning
-        onInput={scheduleSave}
+      <div ref={edRef} contentEditable suppressContentEditableWarning onInput={schedule} onBlur={()=>flushRef.current()}
         className="diary-notes-editor"
-        style={{minHeight:320,maxHeight:600,overflowY:"auto",fontSize:13,lineHeight:1.6,color:"var(--text-1)",
+        style={{minHeight:260,maxHeight:"52vh",overflowY:"auto",fontSize:13,lineHeight:1.6,color:"var(--text-1)",
           background:"var(--bg-input)",border:"1px solid var(--border)",borderRadius:10,padding:12,outline:"none"}}/>
     </div>
   );
 }
 
-// ─── LEMBRETES — versão compacta, dentro do Diário; agenda quando tem data ─────
-function DiaryRemindersPanel() {
-  const [entries, setEntries, synced] = useKV("reminders_v1", []);
-  const [, setEvents] = useKV("events_v1", []);
+function DiaryNotesPanel({ notes: kv, bare }) {
+  const [list, setList, synced] = kv;
+  const arr = Array.isArray(list) ? list : [];
+  const [openId, setOpenId] = useState(null);
+  const [q, setQ] = useState("");
+  const [confirmId, setConfirmId] = useState(null);
+  const ql = q.trim().toLowerCase();
+  const shown = arr.filter(n => !ql || `${n.title||""} ${noteText(n.html)}`.toLowerCase().includes(ql))
+    .sort((a,b) => (b.pinned?1:0)-(a.pinned?1:0) || new Date(b.updated||0)-new Date(a.updated||0));
+  const create = () => {
+    const n = { id:Date.now(), title:"", html:"", pinned:false, created:nowISO(), updated:nowISO() };
+    setList(prev => [n, ...(Array.isArray(prev)?prev:[])]); setOpenId(n.id);
+  };
+  const cur = arr.find(n => n.id === openId);
+  const wrapStyle = bare ? {} : {background:"var(--bg-card)",border:"1px solid var(--border)",borderRadius:16,padding:14};
+  const head = !bare && (
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+      <div style={{fontSize:14,fontWeight:800,color:"var(--text-1)"}}>Anotações / Rascunhos</div>
+      <span style={{fontSize:9,color:synced?"var(--green)":"var(--text-3)"}}>{synced?"☁ sync":"syncing..."}</span>
+    </div>
+  );
+  if (cur) {
+    return (
+      <div style={wrapStyle}>{head}
+        <NoteEditor key={cur.id} note={cur}
+          onChange={patch=>setList(prev=>(Array.isArray(prev)?prev:[]).map(n=>n.id===cur.id?{...n,...patch,updated:nowISO()}:n))}
+          onBack={()=>{ setList(prev=>(Array.isArray(prev)?prev:[]).filter(n=>n.id!==cur.id || (n.title||"").trim() || noteText(n.html))); setOpenId(null); }}/>
+      </div>
+    );
+  }
+  return (
+    <div style={wrapStyle}>{head}
+      <div style={{display:"flex",gap:6,marginBottom:10}}>
+        <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Buscar nas notas..." style={{...inp,flex:1,fontSize:12,padding:"7px 10px"}}/>
+        <button onClick={create} style={{...btn(),padding:"6px 12px",fontSize:12}}>+ Nova</button>
+      </div>
+      <div style={{display:"flex",flexDirection:"column",gap:7,maxHeight:"58vh",overflowY:"auto"}}>
+        {shown.map(n=>{
+          const txt = noteText(n.html);
+          return (
+            <div key={n.id} onClick={()=>setOpenId(n.id)} className="hov-host"
+              style={{background:"var(--bg-input)",border:"1px solid var(--border)",borderRadius:10,padding:"8px 10px",cursor:"pointer"}}>
+              <div style={{display:"flex",alignItems:"center",gap:6}}>
+                <div style={{flex:1,minWidth:0,fontSize:13,fontWeight:800,color:"var(--text-1)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{n.pinned?"📌 ":""}{n.title||txt.slice(0,40)||"Sem título"}</div>
+                <button className="hov-x" title={n.pinned?"Desafixar":"Fixar no topo"} onClick={e=>{e.stopPropagation(); setList(prev=>(Array.isArray(prev)?prev:[]).map(x=>x.id===n.id?{...x,pinned:!x.pinned}:x));}}
+                  style={{background:"none",border:"none",cursor:"pointer",fontSize:12,padding:0}}>📌</button>
+                {confirmId===n.id
+                  ? <button onClick={e=>{e.stopPropagation(); setList(prev=>(Array.isArray(prev)?prev:[]).filter(x=>x.id!==n.id)); setConfirmId(null);}} style={{background:"var(--red,#dc2626)",color:"#fff",border:"none",borderRadius:6,fontSize:10.5,fontWeight:700,padding:"2px 7px",cursor:"pointer"}}>Apagar?</button>
+                  : <button className="hov-x" title="Apagar" onClick={e=>{e.stopPropagation(); setConfirmId(n.id); setTimeout(()=>setConfirmId(c=>c===n.id?null:c),3000);}} style={{background:"none",border:"none",color:"var(--text-3)",cursor:"pointer",padding:0}}><Icon path={I.trash} size={12}/></button>}
+              </div>
+              {txt && <div style={{fontSize:11.5,color:"var(--text-2)",marginTop:3,lineHeight:1.4,display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",overflow:"hidden"}}>{txt}</div>}
+              <div style={{fontSize:10,color:"var(--text-3)",marginTop:4}}>{n.updated?new Date(n.updated).toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"}):""}</div>
+            </div>
+          );
+        })}
+        {shown.length===0 && <div style={{textAlign:"center",color:"var(--text-3)",fontSize:12,padding:"18px 0"}}>{ql?"Nenhuma nota encontrada.":"Nenhuma nota ainda. Toque em “+ Nova”."}</div>}
+      </div>
+    </div>
+  );
+}
+
+// ─── LEMBRETES — agrupados por quando vencem, com adiar; agenda quando tem data ─────
+const REM_GROUPS = [["atrasado","Atrasados","var(--red,#dc2626)"],["hoje","Hoje","var(--accent)"],["amanha","Amanhã","var(--text-2)"],["proximos","Próximos","var(--text-2)"],["sem","Sem data","var(--text-3)"]];
+function DiaryRemindersPanel({ rem: kv, setEvents, onAdd, bare }) {
+  const [raw, setEntries, synced] = kv;
+  const entries = Array.isArray(raw) ? raw : [];
   const [text, setText] = useState("");
-  const [schedDate, setSchedDate] = useState("");
-  const [schedTime, setSchedTime] = useState("");
+  const [mDate, setMDate] = useState("");
+  const [mTime, setMTime] = useState("");
   const [showSched, setShowSched] = useState(false);
   const [filter, setFilter] = useState("todo");
   const [editing, setEditing] = useState(null);
   const [editText, setEditText] = useState("");
   const [editDate, setEditDate] = useState("");
   const [editTime, setEditTime] = useState("");
+  const now = new Date();
+  const parsed = parseWhen(text, now);
 
   const add = () => {
-    if (!text.trim()) return;
-    const id = Date.now();
-    let eventId = null;
-    if (schedDate) {
-      eventId = id + 1;
-      setEvents(prev => [...prev, { id:eventId, title:text.trim(), date:schedDate, time:schedTime||"", local:"", cat:"Pessoal", notes:"🔔 Lembrete" }]);
-    }
-    const e = { id, text:text.trim(), mood:"🔔", done:false, date:nowISO(), ...(schedDate?{schedDate,schedTime,eventId}:{}) };
-    setEntries(prev => [e, ...prev]);
-    setText(""); setSchedDate(""); setSchedTime(""); setShowSched(false);
+    const base = parsed.text || text.trim();
+    if (!base) return;
+    onAdd(base, mDate || parsed.date || "", mDate ? mTime : (mTime || parsed.time || ""));
+    setText(""); setMDate(""); setMTime(""); setShowSched(false);
   };
-  const tick = id => setEntries(prev => prev.map(e=>e.id===id?{...e,done:!e.done}:e));
+  const evs = fn => setEvents(prev => fn(Array.isArray(prev) ? prev : []));
+  const tick = id => setEntries(prev => (Array.isArray(prev)?prev:[]).map(e=>e.id===id?{...e,done:!e.done}:e));
   const del = id => {
     const r = entries.find(e=>e.id===id);
-    if (r?.eventId) setEvents(prev => prev.filter(ev=>ev.id!==r.eventId));
-    setEntries(prev => prev.filter(e=>e.id!==id));
+    if (r?.eventId) evs(prev => prev.filter(ev=>ev.id!==r.eventId));
+    setEntries(prev => (Array.isArray(prev)?prev:[]).filter(e=>e.id!==id));
+  };
+  const reschedule = (r, date, time) => {
+    let eventId = r.eventId || null;
+    if (eventId) evs(prev => prev.map(ev=>ev.id===eventId?{...ev,date,time:time||""}:ev));
+    else { eventId = Date.now()+7; evs(prev => [...prev, { id:eventId, title:r.text, date, time:time||"", local:"", cat:"Pessoal", notes:"🔔 Lembrete" }]); }
+    setEntries(prev => (Array.isArray(prev)?prev:[]).map(e=>e.id===r.id?{...e,schedDate:date,schedTime:time||"",eventId}:e));
   };
   const openEdit = e => { setEditing(e); setEditText(e.text); setEditDate(e.schedDate||""); setEditTime(e.schedTime||""); };
   const saveEdit = () => {
-    const r = editing;
-    let eventId = r.eventId || null;
+    const r = editing; let eventId = r.eventId || null;
     if (editDate) {
-      if (eventId) setEvents(prev => prev.map(ev=>ev.id===eventId?{...ev,title:editText,date:editDate,time:editTime||""}:ev));
-      else { eventId = Date.now()+7; setEvents(prev => [...prev, { id:eventId, title:editText, date:editDate, time:editTime||"", local:"", cat:"Pessoal", notes:"🔔 Lembrete" }]); }
-    } else if (eventId) {
-      setEvents(prev => prev.filter(ev=>ev.id!==eventId));
-      eventId = null;
-    }
-    setEntries(prev => prev.map(e => {
+      if (eventId) evs(prev => prev.map(ev=>ev.id===eventId?{...ev,title:editText,date:editDate,time:editTime||""}:ev));
+      else { eventId = Date.now()+7; evs(prev => [...prev, { id:eventId, title:editText, date:editDate, time:editTime||"", local:"", cat:"Pessoal", notes:"🔔 Lembrete" }]); }
+    } else if (eventId) { evs(prev => prev.filter(ev=>ev.id!==eventId)); eventId = null; }
+    setEntries(prev => (Array.isArray(prev)?prev:[]).map(e => {
       if (e.id !== r.id) return e;
-      const base = { ...e, text:editText };
-      delete base.schedDate; delete base.schedTime; delete base.eventId;
+      const base = { ...e, text:editText }; delete base.schedDate; delete base.schedTime; delete base.eventId;
       if (editDate) { base.schedDate = editDate; base.schedTime = editTime; base.eventId = eventId; }
       return base;
     }));
     setEditing(null);
   };
 
-  const filtered = filter==="all" ? entries : filter==="done" ? entries.filter(e=>e.done) : entries.filter(e=>!e.done);
+  const pending = entries.filter(e=>!e.done);
+  const done = entries.filter(e=>e.done);
+  const byGroup = {};
+  pending.forEach(e => { const g = reminderGroup(e, now); (byGroup[g]=byGroup[g]||[]).push(e); });
+  Object.values(byGroup).forEach(l => l.sort((a,b)=>(dueOf(a)||0)-(dueOf(b)||0) || b.id-a.id));
+
+  const Row = ({ e, g }) => (
+    <div className="hov-host" style={{display:"flex",gap:8,alignItems:"flex-start",padding:"5px 0"}}>
+      <button onClick={()=>tick(e.id)} aria-label={e.done?"Reabrir":"Concluir"}
+        style={{width:20,height:20,borderRadius:6,border:`2px solid ${e.done?"var(--green)":"var(--yellow)"}`,background:e.done?"var(--green)":"transparent",cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,marginTop:1,padding:0}}>
+        {e.done && <Icon path={I.check} size={11} color="#fff"/>}
+      </button>
+      <div style={{flex:1,minWidth:0}}>
+        <div style={{fontSize:13,color:"var(--text-1)",lineHeight:1.4,textDecoration:e.done?"line-through":"none",opacity:e.done?0.6:1,wordBreak:"break-word"}}>{e.text}</div>
+        {e.schedDate && <div style={{fontSize:11,fontWeight:700,marginTop:1,color:g==="atrasado"?"var(--red,#dc2626)":"var(--accent)"}}>{fmtWhen(e.schedDate, e.schedTime, now)}</div>}
+        {!e.done && (g==="atrasado"||g==="hoje"||g==="amanha"||g==="proximos"||g==="sem") && (
+          <div style={{display:"flex",gap:5,marginTop:4}}>
+            <button className="rem-snz" onClick={()=>{ const s=snoozeWhen(e,"1h",new Date()); reschedule(e,s.date,s.time); }}>+1h</button>
+            <button className="rem-snz" onClick={()=>{ const s=snoozeWhen(e,"amanha",new Date()); reschedule(e,s.date,s.time); }}>amanhã</button>
+          </div>
+        )}
+      </div>
+      <div style={{display:"flex",gap:6,flexShrink:0}}>
+        <button className="hov-x" onClick={()=>openEdit(e)} aria-label="Editar" style={{background:"none",border:"none",color:"var(--text-3)",cursor:"pointer",padding:0}}><Icon path={I.edit} size={12}/></button>
+        <button className="hov-x" onClick={()=>del(e.id)} aria-label="Apagar" style={{background:"none",border:"none",color:"var(--text-3)",cursor:"pointer",padding:0}}><Icon path={I.trash} size={12}/></button>
+      </div>
+    </div>
+  );
 
   return (
-    <div style={{background:"var(--bg-card)",border:"1px solid var(--border)",borderRadius:16,padding:14,marginTop:16}}>
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
-        <div style={{fontSize:14,fontWeight:800,color:"var(--text-1)",display:"flex",alignItems:"center",gap:6}}>
-          <Icon path={I.bell} size={14} color="var(--yellow)"/> Lembretes
-        </div>
-        <span style={{fontSize:9,color:synced?"var(--green)":"var(--text-3)"}}>{synced?"☁ sync":"syncing..."}</span>
-      </div>
-
-      <textarea value={text} onChange={e=>setText(e.target.value)} placeholder="Novo lembrete..." rows={2}
-        style={{...inp,resize:"none",fontSize:12,marginBottom:6}}
-        onKeyDown={e=>{if(e.ctrlKey&&e.key==="Enter")add();}}/>
-      {showSched && (
-        <div style={{display:"flex",gap:6,marginBottom:6}}>
-          <input type="date" value={schedDate} onChange={e=>setSchedDate(e.target.value)} style={{...inp,fontSize:11,flex:1}}/>
-          <input type="time" value={schedTime} onChange={e=>setSchedTime(e.target.value)} style={{...inp,fontSize:11,width:90}}/>
+    <div style={bare ? {} : {background:"var(--bg-card)",border:"1px solid var(--border)",borderRadius:16,padding:14,marginTop:16}}>
+      {!bare && (
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+          <div style={{fontSize:14,fontWeight:800,color:"var(--text-1)",display:"flex",alignItems:"center",gap:6}}><Icon path={I.bell} size={14} color="var(--yellow)"/> Lembretes</div>
+          <span style={{fontSize:9,color:synced?"var(--green)":"var(--text-3)"}}>{synced?"☁ sync":"syncing..."}</span>
         </div>
       )}
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
-        <button onClick={()=>setShowSched(s=>!s)}
-          style={{background:"none",border:"none",color:showSched||schedDate?"var(--accent)":"var(--text-3)",fontSize:11,cursor:"pointer",padding:0,display:"flex",alignItems:"center",gap:4}}>
-          <Icon path={I.calendar} size={11}/> Data/Hora {schedDate?"✓":"(opcional)"}
-        </button>
-        <button onClick={add} style={{...btn("var(--yellow)"),padding:"6px 14px",fontSize:12,color:"#000"}}>+ Adicionar</button>
+      <div style={{display:"flex",gap:6}}>
+        <input value={text} onChange={e=>setText(e.target.value)} placeholder="Novo lembrete… ex.: amanhã 15h ligar pro Bruno"
+          style={{...inp,flex:1,fontSize:12.5,padding:"8px 10px"}} onKeyDown={e=>{ if (e.key==="Enter") add(); }}/>
+        <button onClick={()=>setShowSched(s=>!s)} title="Escolher data e hora" aria-label="Escolher data e hora"
+          style={{background:showSched||mDate?"var(--accent-dim)":"var(--bg-input)",border:"1px solid var(--border)",borderRadius:10,width:36,cursor:"pointer",color:showSched||mDate?"var(--accent)":"var(--text-3)",padding:0}}><Icon path={I.calendar} size={14}/></button>
+        <button onClick={add} aria-label="Adicionar lembrete" style={{...btn("var(--yellow)"),padding:"0 14px",fontSize:16,color:"#000",fontWeight:800}}>+</button>
+      </div>
+      {showSched && (
+        <div style={{display:"flex",gap:6,marginTop:6}}>
+          <input type="date" value={mDate} onChange={e=>setMDate(e.target.value)} style={{...inp,fontSize:12,flex:1}}/>
+          <input type="time" value={mTime} onChange={e=>setMTime(e.target.value)} style={{...inp,fontSize:12,width:100}}/>
+        </div>
+      )}
+      {!mDate && (parsed.date || parsed.time) && <div style={{fontSize:11.5,color:"var(--accent)",fontWeight:700,marginTop:5}}>→ {fmtWhen(parsed.date, parsed.time, now)} · vai para a Agenda</div>}
+
+      <div className="lsw" style={{margin:"12px 0 6px"}}>
+        {[["todo",`Pendentes${pending.length?` (${pending.length})`:""}`],["done","Feitos"]].map(([k,l])=><button key={k} className={filter===k?"on":""} onClick={()=>setFilter(k)} style={{padding:"4px 12px",fontSize:12}}>{l}</button>)}
       </div>
 
-      <div style={{display:"flex",gap:6,marginBottom:10}}>
-        {[["todo","Pendentes"],["done","Feitos"],["all","Todos"]].map(([id,l])=>(
-          <button key={id} onClick={()=>setFilter(id)}
-            style={{background:filter===id?"var(--yellow)":"var(--bg-input)",border:"none",borderRadius:14,padding:"3px 10px",
-              color:filter===id?"#000":"var(--text-3)",fontSize:10.5,fontWeight:600,cursor:"pointer"}}>{l}</button>
-        ))}
-      </div>
-
-      <div style={{display:"flex",flexDirection:"column",gap:10,maxHeight:280,overflowY:"auto"}}>
-        {filtered.map(e=>(
-          <div key={e.id} style={{display:"flex",gap:8,alignItems:"flex-start"}}>
-            <button onClick={()=>tick(e.id)}
-              style={{width:18,height:18,borderRadius:5,border:`2px solid ${e.done?"var(--green)":"var(--yellow)"}`,
-                background:e.done?"var(--green)":"transparent",cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,marginTop:1}}>
-              {e.done && <Icon path={I.check} size={10} color="#fff"/>}
-            </button>
-            <div style={{flex:1,minWidth:0}}>
-              <div style={{fontSize:12,color:"var(--text-1)",lineHeight:1.4,textDecoration:e.done?"line-through":"none",opacity:e.done?0.6:1,wordBreak:"break-word"}}>{e.text}</div>
-              {e.schedDate && (
-                <div style={{fontSize:9.5,color:"var(--accent)",marginTop:2,display:"flex",alignItems:"center",gap:3}}>
-                  <Icon path={I.calendar} size={9}/> {new Date(e.schedDate+"T12:00").toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"})}{e.schedTime?` ${e.schedTime}`:""}
-                </div>
-              )}
-            </div>
-            <div style={{display:"flex",gap:4,flexShrink:0}}>
-              <button onClick={()=>openEdit(e)} style={{background:"none",border:"none",color:"var(--text-3)",cursor:"pointer",padding:0}}><Icon path={I.edit} size={11}/></button>
-              <button onClick={()=>del(e.id)} style={{background:"none",border:"none",color:"var(--text-3)",cursor:"pointer",padding:0}}><Icon path={I.trash} size={11}/></button>
-            </div>
-          </div>
-        ))}
-        {filtered.length===0 && <div style={{textAlign:"center",color:"var(--text-3)",fontSize:11,padding:"16px 0"}}>Nada aqui.</div>}
+      <div style={{maxHeight:"54vh",overflowY:"auto"}}>
+        {filter==="todo" ? (
+          <>
+            {REM_GROUPS.filter(([g])=>byGroup[g]?.length).map(([g,label,color])=>(
+              <div key={g}>
+                <div style={{fontSize:10.5,fontWeight:800,letterSpacing:.8,textTransform:"uppercase",color,margin:"10px 0 2px"}}>{label} · {byGroup[g].length}</div>
+                {byGroup[g].map(e=><Row key={e.id} e={e} g={g}/>)}
+              </div>
+            ))}
+            {pending.length===0 && <div style={{textAlign:"center",color:"var(--text-3)",fontSize:12,padding:"18px 0"}}>Tudo em dia. 🎉</div>}
+          </>
+        ) : (
+          <>
+            {done.map(e=><Row key={e.id} e={e} g="feito"/>)}
+            {done.length===0 && <div style={{textAlign:"center",color:"var(--text-3)",fontSize:12,padding:"18px 0"}}>Nada concluído ainda.</div>}
+          </>
+        )}
       </div>
 
       {editing && (
-        <Modal title="Editar Lembrete" onClose={()=>setEditing(null)}>
+        <Modal title="Editar lembrete" onClose={()=>setEditing(null)}>
           <div style={{display:"flex",flexDirection:"column",gap:14}}>
-            <textarea style={{...inp,resize:"vertical"}} rows={3} value={editText} onChange={e=>setEditText(e.target.value)}/>
+            <textarea value={editText} onChange={e=>setEditText(e.target.value)} rows={3} style={{...inp,resize:"vertical"}}/>
             <div>
               <label style={{fontSize:11,color:"var(--text-3)",display:"block",marginBottom:6}}>Data/Hora (opcional — aparece na Agenda se preenchido)</label>
               <div style={{display:"flex",gap:8}}>
@@ -2115,6 +2172,46 @@ function DiaryRemindersPanel() {
           </div>
         </Modal>
       )}
+    </div>
+  );
+}
+
+// ─── LANÇAMENTO RÁPIDO — uma linha para registrar o dia, criar lembrete, anotação ou tarefa ─────
+function DiaryQuickBar({ onRegistro, onReminder, onNote, onTask }) {
+  const [kind, setKind] = useState("reg");
+  const [text, setText] = useState("");
+  const [mood, setMood] = useState("🙂");
+  const [msg, setMsg] = useState("");
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const flash = m => { setMsg(m); clearTimeout(timer.current); timer.current = setTimeout(() => setMsg(""), 4500); };
+  const eff = kind==="reg" && isReminderPhrase(text) ? "lem" : kind;
+  const p = (eff==="lem"||eff==="task") && text.trim() ? parseWhen(text) : null;
+  const submit = () => {
+    const raw = text.trim(); if (!raw) return;
+    const hhmm = new Date().toTimeString().slice(0,5);
+    if (eff==="reg") { onRegistro(raw, mood); flash(`✓ Registrado hoje às ${hhmm}`); }
+    else if (eff==="lem") { const pr = parseWhen(raw); onReminder(pr.text||raw, pr.date||"", pr.time||""); flash(`🔔 Lembrete criado${pr.date?` para ${fmtWhen(pr.date, pr.time)} — já está na Agenda`:""}`); }
+    else if (eff==="nota") { onNote(raw); flash("📝 Anotação salva na gaveta"); }
+    else { const pr = parseWhen(raw); onTask(pr.text||raw, pr.date||""); flash(`✅ Tarefa criada ${pr.date?`para ${fmtWhen(pr.date,"")}`:"em De hoje"}`); }
+    setText("");
+  };
+  const KINDS = [["reg","📓 Registro de hoje"],["lem","🔔 Lembrete"],["nota","📝 Anotação"],["task","✅ Tarefa"]];
+  return (
+    <div className="quickbar">
+      <div style={{display:"flex",gap:10,alignItems:"flex-start"}}>
+        <textarea value={text} onChange={e=>setText(e.target.value)} rows={1} className="quickbar-in"
+          placeholder={eff==="lem"?"Lembrete… ex.: amanhã 15h ligar pro Bruno":eff==="nota"?"Anotação rápida…":eff==="task"?"Nova tarefa… (pode dizer o dia: sexta, 05/01)":"O que está acontecendo agora?"}
+          onKeyDown={e=>{ if (e.key==="Enter" && !e.shiftKey) { e.preventDefault(); submit(); } }}/>
+        <button className="quickbar-go" onClick={submit}>Lançar ↵</button>
+      </div>
+      <div className="quickbar-chips">
+        {KINDS.map(([k,l])=><button key={k} className={`quickbar-chip${eff===k?" on":""}`} onClick={()=>setKind(k)}>{l}</button>)}
+        {p && (p.date||p.time) && <span className="quickbar-hint" style={{color:"var(--accent)",fontWeight:700}}>→ {fmtWhen(p.date,p.time)}</span>}
+        {!p && !msg && <span className="quickbar-hint">dica: “lembrar amanhã 15h …” já cria o lembrete sozinho</span>}
+        {msg && <span className="quickbar-hint" style={{color:"var(--green)",fontWeight:700}}>{msg}</span>}
+        {eff==="reg" && <span className="quickbar-moods">{DIARY_MOODS.map(m=><button key={m} onClick={()=>setMood(m)} aria-label={`Humor ${m}`} style={{opacity:mood===m?1:0.45,transform:mood===m?"scale(1.18)":"none"}}>{m}</button>)}</span>}
+      </div>
     </div>
   );
 }
@@ -2142,8 +2239,21 @@ function DiaryPage() {
   const chooseDLayout = v => { setDLayout(v); saveLayout("diary_layout", v); };
   const [dWeek, setDWeek] = useState(()=>mondayOf(todayStr));
   const [dDay, setDDay] = useState(todayStr);
-  const [tasksAll] = useKV("tasks_v1", []);
-  const [eventsAll] = useKV("events_v1", []);
+  const [tasksAll, setTasksAll] = useKV("tasks_v1", []);
+  const [eventsAll, setEventsAll] = useKV("events_v1", []);
+  const [remAll, setRemAll, remSynced] = useKV("reminders_v1", []);
+  const [notesAll, setNotesAll, notesSynced] = useKV("diario_notas_v2", []);
+  const [notesV1] = useKV("diario_notas_v1", { html: "" });
+  const [dockOpen, setDockOpen] = useState(()=>window.innerWidth>900 && readLayout("diary_dock","1",["1","0"])==="1");
+  const [dockTab, setDockTab] = useState("lem");
+  const chooseDock = v => { setDockOpen(v); if (window.innerWidth>900) saveLayout("diary_dock", v?"1":"0"); };
+  // Migração única: o texto único de "Anotações / Rascunhos" vira a primeira nota (fixada)
+  useEffect(()=>{
+    if (!notesSynced || !Array.isArray(notesAll) || notesAll.length>0) return;
+    if (!notesV1 || typeof notesV1.html!=="string" || !noteText(notesV1.html)) return;
+    try { if (localStorage.getItem("diario_notas_v2_migrated")) return; localStorage.setItem("diario_notas_v2_migrated","1"); } catch {}
+    setNotesAll([{ id:Date.now(), title:"Anotações", html:notesV1.html, pinned:true, created:nowISO(), updated:nowISO() }]);
+  },[notesSynced, notesAll, notesV1]); // eslint-disable-line
 
   const add = () => {
     if (!text.trim()) return;
@@ -2159,6 +2269,19 @@ function DiaryPage() {
     const e = { id:Date.now(), text:txt.trim(), mood:md, date:iso };
     setEntries(prev => [e, ...prev]);
     pushJarbasRecadoFromMention(txt, { pagina:"diary", itemId:e.id });
+  };
+  const addReminderFull = (txt, date, time) => {
+    const id = Date.now(); let eventId = null;
+    if (date) { eventId = id + 1; setEventsAll(prev => [...(Array.isArray(prev)?prev:[]), { id:eventId, title:txt, date, time:time||"", local:"", cat:"Pessoal", notes:"🔔 Lembrete" }]); }
+    setRemAll(prev => [{ id, text:txt, mood:"🔔", done:false, date:nowISO(), ...(date?{schedDate:date,schedTime:time||"",eventId}:{}) }, ...(Array.isArray(prev)?prev:[])]);
+  };
+  const addNoteQuick = txt => {
+    const n = { id:Date.now(), title:txt.split("\n")[0].trim().slice(0,48), html:escHtml(txt).replace(/\n/g,"<br>"), pinned:false, created:nowISO(), updated:nowISO() };
+    setNotesAll(prev => [n, ...(Array.isArray(prev)?prev:[])]);
+  };
+  const addTaskQuick = (txt, date) => {
+    const t = newDailyTask({ text:txt, due:date||undefined, dest: date && date>todayStr ? "todo" : "today" }, todayStr);
+    setTasksAll(prev => [...(Array.isArray(prev)?prev:[]), t]);
   };
   const editEntry = (id, newText) => setEntries(prev => prev.map(e=>e.id===id?{...e,text:newText}:e));
   const delEntry = (id) => setEntries(prev => prev.filter(e=>e.id!==id));
@@ -2218,6 +2341,7 @@ function DiaryPage() {
     Object.values(byDay).forEach(l=>l.sort((a,b)=>new Date(a.date)-new Date(b.date)));
     const doneOn = ds => (Array.isArray(tasksAll)?tasksAll:[]).filter(t=>(t.status==="done"||t.done) && t.doneAt && toDateStr(new Date(t.doneAt))===ds);
     const evOn = ds => (Array.isArray(eventsAll)?eventsAll:[]).filter(e=>e.date===ds).sort((a,b)=>(a.time||"99").localeCompare(b.time||"99"));
+    const pendRem = (Array.isArray(remAll)?remAll:[]).filter(r=>!r.done && ["atrasado","hoje"].includes(reminderGroup(r))).length;
     const sw = <LayoutSwitch value={dLayout} onChange={chooseDLayout} options={[["semana","Semana"],["dia","Dia"],["lista","Lista"]]}/>;
     const dayLabel = new Date(dDay+"T12:00").toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
     const wdI = (new Date(dDay+"T12:00").getDay()+6)%7;
@@ -2235,9 +2359,14 @@ function DiaryPage() {
             <div style={{textAlign:"center"}}><div style={{fontSize:20,fontWeight:800,color:"var(--accent)"}}>{hojeCount}</div><div style={{fontSize:10,color:"var(--text-3)"}}>hoje</div></div>
             <div style={{textAlign:"center"}}><div style={{fontSize:20,fontWeight:800,color:"var(--green)"}}>{streak}</div><div style={{fontSize:10,color:"var(--text-3)"}}>dias seguidos</div></div>
             <span style={{fontSize:9,color:synced?"var(--green)":"var(--text-3)"}}>{synced?"☁ sync":"syncing..."}</span>
+            <button className="wbook-today" onClick={()=>chooseDock(!dockOpen)} aria-pressed={dockOpen}>🗂 Gaveta{pendRem>0?` · ${pendRem}`:""}</button>
           </div>
         </div>
 
+        <DiaryQuickBar onRegistro={(t,m)=>addAt(todayStr,t,m)} onReminder={addReminderFull} onNote={addNoteQuick} onTask={addTaskQuick}/>
+
+        <div className="diary-main">
+        <div style={{minWidth:0}}>
         {dLayout==="semana" && (
           <WeekBook weekStart={dWeek} onWeek={setDWeek} extra={sw} renderDay={(ds)=>(
             <DiaryDayBody ds={ds} isToday={ds===todayStr} items={byDay[ds]||[]} done={doneOn(ds)} evs={evOn(ds)}
@@ -2276,10 +2405,21 @@ function DiaryPage() {
           </div>
         )}
 
-        <div className="diary-below">
-          <DiaryNotesPanel/>
-          <DiaryRemindersPanel/>
         </div>
+        <aside className={`diary-dock${dockOpen?" open":""}`} aria-label="Gaveta de lembretes e anotações">
+          <div className="diary-dock-head">
+            <div className="lsw" role="tablist" style={{flex:1}}>
+              <button role="tab" aria-selected={dockTab==="lem"} className={dockTab==="lem"?"on":""} onClick={()=>setDockTab("lem")} style={{flex:1}}>🔔 Lembretes{pendRem>0 && <span className="diary-badge">{pendRem}</span>}</button>
+              <button role="tab" aria-selected={dockTab==="nota"} className={dockTab==="nota"?"on":""} onClick={()=>setDockTab("nota")} style={{flex:1}}>📝 Anotações</button>
+            </div>
+            <button className="diary-dock-x" onClick={()=>chooseDock(false)} aria-label="Fechar gaveta">✕</button>
+          </div>
+          {dockTab==="lem"
+            ? <DiaryRemindersPanel bare rem={[remAll,setRemAll,remSynced]} setEvents={setEventsAll} onAdd={addReminderFull}/>
+            : <DiaryNotesPanel bare notes={[notesAll,setNotesAll,notesSynced]}/>}
+        </aside>
+        </div>
+        <button className="diary-fab" onClick={()=>chooseDock(!dockOpen)} aria-label="Abrir gaveta de lembretes e anotações">🗂{pendRem>0 && <span className="diary-badge">{pendRem}</span>}</button>
       </div>
     );
   }
@@ -2479,8 +2619,8 @@ function DiaryPage() {
       {showResumo && <DiaryResumoModal entries={entries} onClose={()=>setShowResumo(false)}/>}
     </div>
     <div className="diary-col-right">
-      <DiaryNotesPanel/>
-      <DiaryRemindersPanel/>
+      <DiaryNotesPanel notes={[notesAll,setNotesAll,notesSynced]}/>
+      <DiaryRemindersPanel rem={[remAll,setRemAll,remSynced]} setEvents={setEventsAll} onAdd={addReminderFull}/>
     </div>
     </div>
   );
